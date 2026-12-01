@@ -1,6 +1,19 @@
 package dev.yesil.launchsoul.widget
 
 import android.app.Activity
+import dev.yesil.launchsoul.settings.Toggle
+import dev.yesil.launchsoul.settings.Page
+import dev.yesil.launchsoul.settings.Number
+import dev.yesil.launchsoul.settings.Card
+import dev.yesil.launchsoul.settings.Choice
+import dev.yesil.launchsoul.settings.Big
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -74,12 +87,38 @@ class SearchWidget : AppWidgetProvider() {
     }
 }
 
-/** The apps opened last from the search; it can be made larger. */
+/** The apps opened last from the search, or used last on the phone; it can be made larger. */
 class AppsWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, m: AppWidgetManager, ids: IntArray) {
-        for (id in ids) {
+        for (id in ids) update(ctx, m, id)
+        m.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
+    }
+
+    override fun onDeleted(ctx: Context, ids: IntArray) {
+        val e = ctx.app.prefs.sp.edit()
+        for (id in ids) e.remove("wapps_phone_$id").remove("wapps_mode_$id").remove("wapps_alpha_$id").remove("wapps_color_$id")
+        e.apply()
+    }
+
+    companion object {
+        /** The background colours to choose from. */
+        val COLORS = intArrayOf(0xFF1C1F25.toInt(), 0xFF000000.toInt(), 0xFF2B3445.toInt(), 0xFF3A2540.toInt(), 0xFF1E3328.toInt(), 0xFF5A5F6B.toInt())
+
+        fun ids(ctx: Context): IntArray = AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, AppsWidget::class.java))
+
+        /** Draws every apps widget again, as after an update of the app. */
+        fun updateAll(ctx: Context) {
+            val m = AppWidgetManager.getInstance(ctx)
+            val ids = ids(ctx)
+            for (id in ids) update(ctx, m, id)
+            if (ids.isNotEmpty()) m.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
+        }
+
+        fun update(ctx: Context, m: AppWidgetManager, id: Int) {
+            val sp = ctx.app.prefs.sp
             val v = RemoteViews(ctx.packageName, R.layout.widget_apps)
-            v.setTextViewText(R.id.widget_title, tx(R.string.widget_apps_name))
+            v.setInt(R.id.widget_bg, "setColorFilter", COLORS.getOrElse(sp.getInt("wapps_color_$id", 0)) { COLORS[0] })
+            v.setInt(R.id.widget_bg, "setImageAlpha", sp.getInt("wapps_alpha_$id", 90) * 255 / 100)
             v.setRemoteAdapter(R.id.widget_list, Intent(ctx, AppsService::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                 .setData(Uri.parse("launchsoul://apps/$id")))
             v.setEmptyView(R.id.widget_list, R.id.widget_empty)
@@ -89,31 +128,39 @@ class AppsWidget : AppWidgetProvider() {
             ))
             m.updateAppWidget(id, v)
         }
-        m.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
     }
 }
 
 class AppsService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = object : RemoteViewsFactory {
+        private val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)
         private var keys = emptyList<String>()
         override fun onCreate() {}
         override fun onDataSetChanged() {
-            keys = app.apps.lastPicked("").map { it.first }.filter { !it.startsWith("contact:") && app.apps[it] != null }.take(30)
+            val sp = app.prefs.sp
+            val phone = sp.getBoolean("wapps_phone_$id", false)
+            keys = when (sp.getString("wapps_mode_$id", "recent")) {
+                "most" -> app.apps.suggested(30, phone).map { it.key }
+                "new" -> app.apps.installed(30).map { it.key }
+                else -> if (phone) app.apps.recent(30, phone = true).map { it.key }
+                else app.apps.lastPicked("").map { it.first }.filter { !it.startsWith("contact:") && app.apps[it] != null }.take(30)
+            }
         }
         override fun onDestroy() {}
         override fun getCount() = keys.size
         override fun getViewAt(i: Int): RemoteViews {
             val k = keys.getOrNull(i) ?: return loadingView
             val v = RemoteViews(packageName, R.layout.widget_app)
-            app.icons.now(k)?.let { v.setImageViewBitmap(R.id.widget_icon, it) }
+            // An icon of its own each time: some home screens keep the bitmap of the view they reuse.
+            app.icons.now(k)?.let { v.setImageViewIcon(R.id.widget_icon, android.graphics.drawable.Icon.createWithBitmap(it.copy(it.config ?: android.graphics.Bitmap.Config.ARGB_8888, false))) }
             v.setTextViewText(R.id.widget_label, app.apps[k]?.label ?: "")
             v.setOnClickFillInIntent(R.id.widget_cell, Intent().putExtra("app", k))
             return v
         }
         override fun getLoadingView(): RemoteViews = RemoteViews(packageName, R.layout.widget_app)
         override fun getViewTypeCount() = 1
-        override fun getItemId(i: Int) = i.toLong()
-        override fun hasStableIds() = false
+        override fun getItemId(i: Int) = keys.getOrNull(i)?.hashCode()?.toLong() ?: i.toLong()
+        override fun hasStableIds() = true
     }
 }
 
@@ -240,6 +287,69 @@ class NotesConfig : ComponentActivity() {
                         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
                         finish()
                     }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(tx(R.string.save)) }
+                }
+            }
+        }
+    }
+}
+
+/** What an apps widget shows and how its background looks. */
+class AppsConfig : ComponentActivity() {
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        setResult(RESULT_CANCELED, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return finish()
+        val sp = app.prefs.sp
+        fun apply() {
+            val m = AppWidgetManager.getInstance(this)
+            AppsWidget.update(this, m, id)
+            m.notifyAppWidgetViewDataChanged(intArrayOf(id), R.id.widget_list)
+            setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+        }
+        apply()
+        enableEdgeToEdge()
+        setContent {
+            SoulTheme {
+                var color by remember { mutableStateOf(sp.getInt("wapps_color_$id", 0)) }
+                var alpha by remember { mutableStateOf(sp.getInt("wapps_alpha_$id", 90)) }
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
+                    Page(tx(R.string.widget_apps_config)) {
+                        Card(tx(R.string.widget_source)) {
+                            Choice(tx(R.string.widget_list), mapOf("recent" to tx(R.string.widget_recent), "most" to tx(R.string.widget_most), "new" to tx(R.string.widget_new)),
+                                { sp.getString("wapps_mode_$id", "recent") ?: "recent" }) {
+                                sp.edit().putString("wapps_mode_$id", it).apply()
+                                apply()
+                            }
+                            Toggle(tx(R.string.widget_phone_use), tx(R.string.widget_phone_use_sub), { sp.getBoolean("wapps_phone_$id", false) }) {
+                                sp.edit().putBoolean("wapps_phone_$id", it).apply()
+                                apply()
+                            }
+                        }
+                        Card(tx(R.string.widget_background)) {
+                            Row(Modifier.fillMaxWidth().padding(14.dp, 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                AppsWidget.COLORS.forEachIndexed { i, c ->
+                                    Box(
+                                        Modifier.size(40.dp).clip(CircleShape).background(Color(c))
+                                            .border(if (i == color) 3.dp else 1.dp, if (i == color) MaterialTheme.colorScheme.primary else Color(0x55FFFFFF), CircleShape)
+                                            .clickable {
+                                                color = i
+                                                sp.edit().putInt("wapps_color_$id", i).apply()
+                                                apply()
+                                            },
+                                    )
+                                }
+                            }
+                            Number(tx(R.string.widget_opacity), 0..100, { alpha }, {
+                                alpha = it
+                                sp.edit().putInt("wapps_alpha_$id", it).apply()
+                                apply()
+                            }) { "%$it" }
+                            Box(Modifier.fillMaxWidth().padding(18.dp, 4.dp, 18.dp, 14.dp).height(56.dp).clip(RoundedCornerShape(24.dp))
+                                .background(Color(AppsWidget.COLORS[color]).copy(alpha = alpha / 100f)))
+                        }
+                        Big(tx(R.string.done)) { finish() }
+                    }
                 }
             }
         }

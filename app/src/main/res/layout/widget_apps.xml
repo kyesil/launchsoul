@@ -1,32 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
-    android:orientation="vertical"
-    android:padding="10dp">
+    android:layout_height="match_parent">
 
-    <TextView
-        android:id="@+id/widget_title"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:paddingStart="6dp"
-        android:paddingBottom="4dp"
-        android:textColor="#FFD3D8E1"
-        android:textSize="13sp" />
+    <ImageView
+        android:id="@+id/widget_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_shape"
+        android:tint="#FF1C1F25"
+        android:alpha="0.9" />
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent"
+        android:padding="6dp">
 
         <GridView
             android:id="@+id/widget_list"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:columnWidth="68dp"
+            android:columnWidth="52dp"
             android:numColumns="auto_fit"
             android:stretchMode="columnWidth"
-            android:verticalSpacing="4dp" />
+            android:verticalSpacing="2dp" />
 
         <TextView
             android:id="@+id/widget_empty"
@@ -34,6 +33,6 @@
             android:layout_height="match_parent"
             android:gravity="center"
             android:textColor="#FF9AA2B0"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
     </FrameLayout>
-</LinearLayout>
+</FrameLayout>

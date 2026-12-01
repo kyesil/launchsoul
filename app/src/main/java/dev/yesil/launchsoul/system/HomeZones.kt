@@ -210,6 +210,8 @@ class HomeZones(private val service: SoulAccessibility) {
         }
 
         // A press at one point; jitter must not turn it into a drag.
+        private var picture = false
+
         private fun tap(x: Float, y: Float, ms: Long) = replay(listOf(floatArrayOf(x, y), floatArrayOf(x, y + 0.5f)), ms)
 
         private val hold = Runnable {
@@ -232,6 +234,9 @@ class HomeZones(private val service: SoulAccessibility) {
                     turned = false
                     val px = e.rawX.toInt()
                     val py = e.rawY.toInt()
+                    // A touch on a floating video goes to the video as it is: tap, drag or fling.
+                    picture = service.pictureAt(px, py)
+                    if (picture) return true
                     val n = ++touch
                     seen = null
                     // A second finger-down before the answer: then the first touch counts as one on an empty place.
@@ -258,7 +263,9 @@ class HomeZones(private val service: SoulAccessibility) {
                     removeCallbacks(hold)
                     done = true
                 }
-                MotionEvent.ACTION_MOVE -> if (!done) {
+                MotionEvent.ACTION_MOVE -> if (picture) {
+                    if (points.size < 200) points += floatArrayOf(e.rawX, e.rawY)
+                } else if (!done) {
                     if (points.size < 200) points += floatArrayOf(e.rawX, e.rawY)
                     val dx = e.rawX - points[0][0]
                     val dy = e.rawY - points[0][1]
@@ -282,7 +289,12 @@ class HomeZones(private val service: SoulAccessibility) {
                         }
                     }
                 }
-                MotionEvent.ACTION_UP -> if (!done) {
+                MotionEvent.ACTION_UP -> if (picture) {
+                    picture = false
+                    val (x, y) = points[0]
+                    if (abs(e.rawX - x) < slop && abs(e.rawY - y) < slop) tap(x, y, 50)
+                    else replay(points + listOf(floatArrayOf(e.rawX, e.rawY)), SystemClock.uptimeMillis() - t0)
+                } else if (!done) {
                     removeCallbacks(hold)
                     done = true
                     val (x, y) = points[0]

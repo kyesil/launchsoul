@@ -115,14 +115,24 @@ class AppRepo(private val app: App) {
     /** For things that are not apps, such as contacts. */
     fun picked(key: String) = launches.edit().putInt(key, count(key) + 1).putLong("last:$key", System.currentTimeMillis()).apply()
 
+    /** Forgets how often things were opened; when they were opened last stays. */
+    fun resetCounts() {
+        val e = launches.edit()
+        for ((k, v) in launches.all) if (v is Int) e.remove(k)
+        e.apply()
+    }
+
+    /** The apps installed last, newest first. */
+    fun installed(n: Int): List<AppInfo> = visible().sortedByDescending { runCatching { it.info.firstInstallTime }.getOrDefault(0L) }.take(n)
+
     /** When things whose key starts with [prefix] were last picked here, newest first. */
     fun lastPicked(prefix: String): List<Pair<String, Long>> = launches.all.mapNotNull { (k, v) ->
         if (k.startsWith("last:$prefix") && v is Long) k.removePrefix("last:") to v else null
     }.sortedByDescending { it.second }
 
-    /** The most used apps: first what was started here, then by the phone's usage time when that is allowed. */
-    fun suggested(n: Int): List<AppInfo> {
-        val use = usage()
+    /** The most used apps: by the phone's usage time when chosen and allowed, else by how often they were opened from the search. */
+    fun suggested(n: Int, phone: Boolean = app.prefs.searchUsage): List<AppInfo> {
+        val use = usage(phone)
         return visible().sortedWith(
             compareByDescending<AppInfo> { if (use.isEmpty()) count(it.key).toLong() else use[it.pkg] ?: 0L }
                 .thenByDescending { count(it.key) },
@@ -136,11 +146,11 @@ class AppRepo(private val app: App) {
     private var usageAt = 0L
     private var usage = emptyMap<String, Long>()
 
-    /** The apps used last: by the phone when that is allowed, else those started here. Reads the system, so not on the main thread. */
-    fun recent(n: Int): List<AppInfo> {
+    /** The apps used last: by the phone too when chosen and allowed, else those opened from the search. Reads the system, so not on the main thread. */
+    fun recent(n: Int, phone: Boolean = app.prefs.searchUsage): List<AppInfo> {
         val now = System.currentTimeMillis()
         val last = HashMap<String, Long>()
-        if (usageAllowed()) runCatching {
+        if (phone && usageAllowed()) runCatching {
             val ev = app.getSystemService(android.app.usage.UsageStatsManager::class.java).queryEvents(now - 3L * 86_400_000, now)
             val e = android.app.usage.UsageEvents.Event()
             while (ev.getNextEvent(e)) {
@@ -153,7 +163,8 @@ class AppRepo(private val app: App) {
 
     /** Time in front in the last 30 days per package; empty without permission. Read at most once in ten minutes. */
     @Synchronized
-    private fun usage(): Map<String, Long> {
+    private fun usage(phone: Boolean): Map<String, Long> {
+        if (!phone) return emptyMap()
         val now = System.currentTimeMillis()
         if (now - usageAt < 600_000 && usage.isNotEmpty()) return usage
         usage = if (!usageAllowed()) emptyMap() else runCatching {

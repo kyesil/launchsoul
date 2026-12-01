@@ -96,6 +96,7 @@ class AutoReceiver : BroadcastReceiver() {
                         SleepTimer.restore(app)
                         HomeDnd.evaluate(app, tx(R.string.why_restart))
                         Listener.rebind(app)
+                        runCatching { dev.yesil.launchsoul.widget.AppsWidget.updateAll(app) }
                     }
                 }
             } catch (e: Exception) {

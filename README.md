@@ -21,16 +21,18 @@ The app has no internet permission. The interface follows the phone's language: 
 - The matching part is bold. When a contact was found by another field, that field is shown.
 - Contacts with photo, call and message buttons; phone or WhatsApp for each.
 - Long press an app and choose Find to see where it is on the home screen.
+- The app rows count only what was opened from the search, or the phone's use too; the open counts can be reset.
 
 ### Widgets
 
-- A search bar, the apps opened last from the search (resizable), and the notification history.
+- A search bar, an apps widget and the notification history.
+- The apps widget (resizable, from 2x2) shows the apps opened last, opened most or installed last; each widget has its own list, background colour and opacity, and can count the phone's own use. On phones without a widget settings item, it is set under Settings → Search.
 - The notification widget shows the apps and words you choose; a row opens where the notification leads, the title opens the history.
 
 ### Notifications
 
 - History kept on the phone, searched by text and by app name. "Open" goes to where the notification led, such as one chat.
-- Rules and block filters by app and words.
+- Rules by app and words: block, show silently (shown again without sound, vibration or pop-up), snooze, read aloud, vibrate or remind later.
 
 ### Automations
 

@@ -40,6 +40,7 @@ class Rule(
 
 object RuleAction {
     const val DISMISS = "dismiss"
+    const val QUIET = "quiet"
     const val SNOOZE = "snooze"
     const val SPEAK = "speak"
     const val VIBRATE = "vibrate"
@@ -47,6 +48,7 @@ object RuleAction {
 
     val names get() = linkedMapOf(
         DISMISS to tx(R.string.rule_dismiss),
+        QUIET to tx(R.string.rule_quiet),
         SNOOZE to tx(R.string.rule_snooze),
         SPEAK to tx(R.string.rule_speak),
         VIBRATE to tx(R.string.rule_vibrate),

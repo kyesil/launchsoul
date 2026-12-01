@@ -87,7 +87,7 @@ class SettingsActivity : ComponentActivity() {
                         "history" -> HistoryScreen(t, query.value, go)
                         "historyset" -> HistorySettings(t, go)
                         "rules" -> RulesScreen(t)
-                        "block" -> RulesScreen(t, block = true)
+                        "block" -> RulesScreen(t)
                         "tuning" -> TuningScreen()
                         "dnd" -> DndScreen(t)
                         "reminders" -> RemindersScreen(t)

@@ -74,6 +74,8 @@ class Prefs(ctx: Context) {
     /** The rows shown before typing, top to bottom: frequent, recent, searches, people. */
     var searchOrder by str("frequent,recent,searches,people")
     var searchNFrequent by int(15)
+    /** The app rows count the phone's own use too, not only what was opened from the search. */
+    var searchUsage by bool(false)
     var searchNRecent by int(15)
     var searchNPeople by int(8)
     var searchShowRecentApps by bool(true)

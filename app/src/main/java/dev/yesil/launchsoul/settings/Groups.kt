@@ -83,8 +83,7 @@ private val groups = listOf(
 /** Pages found inside the groups. */
 private val inner = listOf(
     Dest(Icons.Outlined.History, R.string.notification_history, R.string.history_sub, "history", listOf(R.string.history_settings, R.string.keep_for)),
-    Dest(Icons.Outlined.Rule, R.string.notification_rules, R.string.rules_sub, "rules", listOf(R.string.rule_snooze, R.string.rule_speak)),
-    Dest(Icons.Outlined.Block, R.string.blocking, R.string.blocking_sub, "block", listOf(R.string.add_block)),
+    Dest(Icons.Outlined.Rule, R.string.notification_rules, R.string.rules_sub, "rules", listOf(R.string.blocking, R.string.add_block, R.string.rule_quiet, R.string.rule_snooze, R.string.rule_speak)),
     Dest(Icons.Outlined.Bedtime, R.string.dnd_title, R.string.dnd_sub, "dnd", listOf(R.string.home_networks, R.string.only_charging)),
     Dest(Icons.Outlined.Alarm, R.string.reminders, R.string.reminders_sub, "reminders"),
     Dest(Icons.Outlined.Timer, R.string.timer, R.string.timer_sub, "timer"),
@@ -137,7 +136,7 @@ fun MainScreen(go: (String) -> Unit, tick: Int = 0) = Page("Better Launch Soul")
 
 @Composable
 fun NotificationsScreen(go: (String) -> Unit) = Page(tx(R.string.notifications_group)) {
-    Rows(inner.filter { it.screen in setOf("history", "block", "rules") }, go)
+    Rows(inner.filter { it.screen in setOf("history", "rules") }, go)
     Card { NavLine(Icons.Outlined.NotificationsActive, tx(R.string.history_settings), tx(R.string.history_settings_sub)) { go("historyset") } }
 }
 

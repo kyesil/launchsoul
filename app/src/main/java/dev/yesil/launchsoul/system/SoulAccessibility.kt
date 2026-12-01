@@ -160,6 +160,12 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
     /** The phone is on its way home: a search opened now may be closed by the end of that way. */
     fun comingHome() = comingHome > SystemClock.uptimeMillis()
 
+    /** Is a picture-in-picture window, such as a video, at this point? A touch there belongs to it. */
+    fun pictureAt(x: Int, y: Int): Boolean = runCatching {
+        val r = android.graphics.Rect()
+        windows.any { w -> w.isInPictureInPictureMode && r.also { w.getBoundsInScreen(it) }.contains(x, y) }
+    }.getOrDefault(false)
+
     fun recheck() {
         app.main.post(evaluate)
     }

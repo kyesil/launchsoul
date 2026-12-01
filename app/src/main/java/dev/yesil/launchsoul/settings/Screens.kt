@@ -324,6 +324,35 @@ private fun BeforeTyping(again: Int, askContacts: () -> Unit, askLog: () -> Unit
             }
         }
     }
+    Card {
+        Toggle(tx(R.string.count_phone_use), tx(R.string.count_phone_use_sub), { p.searchUsage }, {
+            p.searchUsage = it
+        })
+        var ask by remember { mutableStateOf(false) }
+        Line(tx(R.string.reset_counts), tx(R.string.reset_counts_sub)) { ask = true }
+        if (ask) androidx.compose.material3.AlertDialog(
+            onDismissRequest = { ask = false },
+            confirmButton = {
+                androidx.compose.material3.TextButton({
+                    ask = false
+                    ctx.app.apps.resetCounts()
+                    dev.yesil.launchsoul.widget.AppsWidget.updateAll(ctx)
+                    Actions.toast(ctx, tx(R.string.reset_counts_done))
+                }) { Text(tx(R.string.reset)) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton({ ask = false }) { Text(tx(R.string.cancel_word)) } },
+            text = { Text(tx(R.string.reset_counts_ask)) },
+        )
+    }
+    Card {
+        Line(tx(R.string.widget_apps_config), tx(R.string.widget_apps_config_sub)) {
+            val ids = dev.yesil.launchsoul.widget.AppsWidget.ids(ctx)
+            if (ids.isEmpty()) Actions.toast(ctx, tx(R.string.widget_none))
+            else for (id in ids) ctx.startActivity(
+                Intent(ctx, dev.yesil.launchsoul.widget.AppsConfig::class.java).putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, id),
+            )
+        }
+    }
 }
 
 @Composable
@@ -476,7 +505,7 @@ fun RulesScreen(tick: Int, block: Boolean = false) {
     var edit by remember { mutableStateOf<Rule?>(null) }
     val rules = load(tick, again) { app.history.rules() }.orEmpty().filter { !block || it.action == RuleAction.DISMISS }
     val save = { r: Rule ->
-        if (block && r.on) app.prefs.rulesOn = true
+        if (r.on && !r.dryRun) app.prefs.rulesOn = true
         app.db.execute {
             app.history.saveRule(r)
             app.main.post { again++ }
@@ -510,11 +539,14 @@ fun RulesScreen(tick: Int, block: Boolean = false) {
         if (rules.isNotEmpty()) Card {
             for (r in rules) Line(
                 (if (r.pkg.isEmpty()) tx(R.string.every_app) else app.apps.labelOf(r.pkg)) + (if (r.contains.isEmpty()) "" else " · “${r.contains}”"),
-                "${RuleAction.names[r.action]} ${r.arg}" + (if (r.dryRun) tx(R.string.test_only_tag) else "") + (if (r.on) "" else tx(R.string.off_tag)),
+                (RuleAction.names[r.action] ?: r.action) + (if (r.action == RuleAction.SNOOZE || r.action == RuleAction.OPEN_LATER) " ${r.arg}" else "") + (if (r.dryRun) tx(R.string.test_only_tag) else "") + (if (r.on) "" else tx(R.string.off_tag)),
             ) { edit = r }
         }
-        Big(tx(if (block) R.string.add_block else R.string.add_rule)) { edit = Rule(0, "", "", RuleAction.DISMISS, "30", dryRun = !block, on = true) }
-        Note(tx(if (block) R.string.blocking_sound else R.string.rules_note))
+        Big(tx(R.string.add_block)) { edit = Rule(0, "", "", RuleAction.DISMISS, "30", dryRun = false, on = true) }
+        Big(tx(R.string.add_quiet)) { edit = Rule(0, "", "", RuleAction.QUIET, "30", dryRun = false, on = true) }
+        Big(tx(R.string.add_rule)) { edit = Rule(0, "", "", RuleAction.SNOOZE, "30", dryRun = true, on = true) }
+        Note(tx(R.string.rules_note))
+        Note(tx(R.string.blocking_sound))
     }
 }
 
@@ -556,6 +588,7 @@ private fun RuleEditor(r: Rule, save: (Rule) -> Unit, delete: (() -> Unit)?) {
             Toggle(tx(R.string.test_only), tx(R.string.dont_do_log), { dry }, { dry = it })
             Toggle(tx(R.string.on), "", { on }, { on = it })
         }
+        if (action == RuleAction.QUIET) Note(tx(R.string.rule_quiet_note))
         if (pkg.isEmpty() && contains.isBlank()) Note(tx(R.string.pick_app_or_word))
         else Big(tx(R.string.save)) { save(Rule(r.id, pkg, contains.trim(), action, arg, dry, on)) }
         if (delete != null) Small(tx(R.string.delete_rule), delete)

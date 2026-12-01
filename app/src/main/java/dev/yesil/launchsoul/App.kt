@@ -43,6 +43,11 @@ class App : Application() {
         nm.createNotificationChannel(
             NotificationChannel(CH_TIMER, tx(R.string.ch_timer), NotificationManager.IMPORTANCE_LOW),
         )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_QUIET, tx(R.string.ch_quiet), NotificationManager.IMPORTANCE_LOW).apply {
+                description = tx(R.string.ch_quiet_sub)
+            },
+        )
         HomeDnd.init(this)
         dev.yesil.launchsoul.system.Heal.later(this)
         io.execute { runCatching { Reminders.rescheduleAll(this) } }
@@ -51,6 +56,7 @@ class App : Application() {
     companion object {
         const val CH_REMINDER = "reminder"
         const val CH_TIMER = "timer"
+        const val CH_QUIET = "quiet"
 
         @JvmStatic
         lateinit var me: App

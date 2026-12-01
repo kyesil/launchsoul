@@ -4,6 +4,9 @@ import dev.yesil.launchsoul.R
 import dev.yesil.launchsoul.tx
 
 import android.app.Notification
+import androidx.core.graphics.drawable.toBitmap
+import android.graphics.drawable.Icon
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.os.VibrationEffect
@@ -114,7 +117,8 @@ class Listener : NotificationListenerService() {
             // The same rule on the same notification at most once per 10 s, against update loops.
             val k = "${r.id}|${s.key}"
             val now = System.currentTimeMillis()
-            if (now - (lastRun[k] ?: 0) < 10_000) continue
+            // Removing and showing silently must follow every update of the notification.
+            if (r.action != RuleAction.DISMISS && r.action != RuleAction.QUIET && now - (lastRun[k] ?: 0) < 10_000) continue
             lastRun[k] = now
             if (lastRun.size > 500) lastRun.clear()
             val what = "${RuleAction.names[r.action]}: ${app.apps.labelOf(s.packageName)} – ${title(s.notification).take(60)}"
@@ -131,6 +135,7 @@ class Listener : NotificationListenerService() {
         val minutes = r.arg.toLongOrNull()?.coerceIn(1, 1440) ?: 30
         when (r.action) {
             RuleAction.DISMISS -> cancelNotification(s.key)
+            RuleAction.QUIET -> quiet(s)
             RuleAction.SNOOZE -> snoozeNotification(s.key, minutes * 60_000)
             RuleAction.VIBRATE -> getSystemService(Vibrator::class.java)
                 .vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 200, 600, 200, 600), -1))
@@ -140,6 +145,32 @@ class Listener : NotificationListenerService() {
                 "${app.apps.labelOf(s.packageName)}: ${title(s.notification)} ${text(s.notification)}".take(300),
             )
         }
+    }
+
+    /** Removes the notification and shows a copy of it from here, on a channel without sound or a pop-up. */
+    private fun quiet(s: StatusBarNotification) {
+        val n = s.notification
+        cancelNotification(s.key)
+        // A group's summary only collects the others; their quiet copies stand for it.
+        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        val title = title(n)
+        val body = text(n)
+        if (title.isBlank() && body.isBlank()) return
+        fun own(i: Icon?, size: Int): Icon? = runCatching { i?.loadDrawable(this)?.toBitmap(size, size)?.let { Icon.createWithBitmap(it) } }.getOrNull()
+        val b = Notification.Builder(this, App.CH_QUIET)
+            .setSmallIcon(own(n.smallIcon, 72) ?: Icon.createWithResource(this, android.R.drawable.ic_popup_reminder))
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setSubText(app.apps.labelOf(s.packageName))
+            .setWhen(s.postTime)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setColor(n.color)
+        own(n.getLargeIcon(), 192)?.let { b.setLargeIcon(it) }
+        n.contentIntent?.let { b.setContentIntent(it) }
+        n.actions?.take(3)?.forEach { b.addAction(it) }
+        runCatching { getSystemService(NotificationManager::class.java).notify(s.key, QUIET_ID, b.build()) }
     }
 
     private fun speak(t: String) {
@@ -186,6 +217,9 @@ class Listener : NotificationListenerService() {
     }
 
     companion object {
+        /** The id of the quiet copies; the tag is the key of the original. */
+        const val QUIET_ID = 4107
+
         @Volatile var instance: Listener? = null
             private set
 
