@@ -92,6 +92,7 @@ class SettingsActivity : ComponentActivity() {
                         "dnd" -> DndScreen(t)
                         "reminders" -> RemindersScreen(t)
                         "timer" -> TimerScreen(t)
+                        "bt" -> BtScreen(t)
                         "permissions" -> PermissionScreen(t)
                         "log" -> LogScreen()
                         else -> Text(s)
@@ -180,13 +181,32 @@ fun Choice(title: String, names: Map<String, String>, get: () -> String, set: (S
     var v by remember { mutableStateOf(get()) }
     var open by remember { mutableStateOf(false) }
     var apps by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }
     val label = names[v] ?: v.takeIf { it.startsWith(Prefs.ACT_APP) }
-        ?.let { app.apps[it.removePrefix(Prefs.ACT_APP)]?.label } ?: v
+        ?.let { app.apps[it.removePrefix(Prefs.ACT_APP)]?.label }
+        ?: v.takeIf { it.startsWith(Prefs.ACT_ACTIVITY) }?.let { tx(R.string.an_activity_x, it.removePrefix(Prefs.ACT_ACTIVITY).substringAfterLast('.')) } ?: v
     val pick = { s: String ->
         set(s)
         v = s
         open = false
         apps = false
+        typing = false
+    }
+    if (typing) {
+        var text by remember { mutableStateOf(v.removePrefix(Prefs.ACT_ACTIVITY).takeIf { v.startsWith(Prefs.ACT_ACTIVITY) } ?: "") }
+        val cn = android.content.ComponentName.unflattenFromString(text.trim())
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { typing = false },
+            confirmButton = { TextButton({ if (cn != null) pick(Prefs.ACT_ACTIVITY + cn.flattenToShortString()) }, enabled = cn != null) { Text(tx(R.string.ok)) } },
+            dismissButton = { TextButton({ typing = false }) { Text(tx(R.string.cancel_word)) } },
+            title = { Text(tx(R.string.an_activity)) },
+            text = {
+                Column {
+                    androidx.compose.material3.OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("com.android.settings/.Settings") })
+                    Text(tx(R.string.an_activity_note), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                }
+            },
+        )
     }
     Line(title, label, {
         Box {
@@ -196,6 +216,10 @@ fun Choice(title: String, names: Map<String, String>, get: () -> String, set: (S
                 if (Prefs.ACT_NONE in names) DropdownMenuItem({ Text(tx(R.string.an_app)) }, {
                     open = false
                     apps = true
+                })
+                if (Prefs.ACT_NONE in names) DropdownMenuItem({ Text(tx(R.string.an_activity)) }, {
+                    open = false
+                    typing = true
                 })
             }
             DropdownMenu(apps, { apps = false }) {
@@ -273,21 +297,67 @@ private fun GestureScreen(tick: Int, go: (String) -> Unit) {
 private fun EdgeScreen(tick: Int, go: (String) -> Unit) {
     val p = LocalContext.current.app.prefs
     val on = dev.yesil.launchsoul.system.SoulAccessibility.instance != null
+    // Both parts are held here, so one can stop where the other begins.
+    var top by remember { mutableStateOf(p.edgeTopFrom.toFloat()..p.edgeTopTo.toFloat()) }
+    var bot by remember { mutableStateOf(p.edgeBotFrom.toFloat()..p.edgeBotTo.toFloat()) }
     Page(tx(R.string.edge_gestures)) {
         if (!on) Card { Line(tx(R.string.a11y_service_off), tx(R.string.edge_needs_a11y)) { go("permissions") } }
         Card {
             Toggle(tx(R.string.on), tx(R.string.edge_on_sub), { p.edgeEnabled }, { p.edgeEnabled = it })
             Toggle(tx(R.string.left_edge), "", { p.edgeLeft }, { p.edgeLeft = it })
             Toggle(tx(R.string.right_edge), "", { p.edgeRight }, { p.edgeRight = it })
-            Choice(tx(R.string.edge_down), Prefs.actionNames, { p.edgeDown }, { p.edgeDown = it })
-            Choice(tx(R.string.edge_up), Prefs.actionNames, { p.edgeUp }, { p.edgeUp = it })
+        }
+        Card(tx(R.string.edge_upper)) {
+            Toggle(tx(R.string.on), "", { p.edgeTopOn }, { p.edgeTopOn = it })
+            Span(tx(R.string.edge_where), top, { r ->
+                val end = minOf(r.endInclusive, bot.start)
+                top = minOf(r.start, end - 5f).coerceAtLeast(0f)..end
+                dev.yesil.launchsoul.system.SoulAccessibility.instance?.preview(true, top.start.toInt(), top.endInclusive.toInt())
+            }) {
+                p.edgeTopFrom = top.start.toInt()
+                p.edgeTopTo = top.endInclusive.toInt()
+            }
+            Act(tx(R.string.edge_up), "edgeTopUp", { p.edgeTopUp }, { p.edgeTopUp = it })
+            Act(tx(R.string.edge_down), "edgeTopDown", { p.edgeTopDown }, { p.edgeTopDown = it })
+        }
+        Card(tx(R.string.edge_lower)) {
+            Toggle(tx(R.string.on), "", { p.edgeBotOn }, { p.edgeBotOn = it })
+            Toggle(tx(R.string.edge_landscape), tx(R.string.edge_landscape_sub), { p.edgeBotLandscape }, { p.edgeBotLandscape = it })
+            Span(tx(R.string.edge_where), bot, { r ->
+                val start = maxOf(r.start, top.endInclusive)
+                bot = start..maxOf(r.endInclusive, start + 5f).coerceAtMost(100f)
+                dev.yesil.launchsoul.system.SoulAccessibility.instance?.preview(false, bot.start.toInt(), bot.endInclusive.toInt())
+            }) {
+                p.edgeBotFrom = bot.start.toInt()
+                p.edgeBotTo = bot.endInclusive.toInt()
+            }
+            Act(tx(R.string.edge_up), "edgeBotUp", { p.edgeBotUp }, { p.edgeBotUp = it })
+            Act(tx(R.string.edge_down), "edgeBotDown", { p.edgeBotDown }, { p.edgeBotDown = it })
         }
         Card(tx(R.string.handle)) {
             Toggle(tx(R.string.show_line), "", { p.edgeVisible }, { p.edgeVisible = it })
             Number(tx(R.string.width), 8..60, { p.edgeWidth }, { p.edgeWidth = it }) { "$it dp" }
-            Number(tx(R.string.length), 80..1000, { p.edgeHeight }, { p.edgeHeight = it }) { if (it >= 900) tx(R.string.full_screen) else "$it dp" }
-            Number(tx(R.string.position), 0..100, { p.edgePosition }, { p.edgePosition = it }) { tx(R.string.percent_x, it) }
         }
         Note(tx(R.string.edge_note))
+    }
+}
+
+/** An edge action, with a switch below it for the toast that says what was done; off by default. */
+@Composable
+fun Act(title: String, slot: String, get: () -> String, set: (String) -> Unit) {
+    val sp = LocalContext.current.app.prefs.sp
+    Choice(title, Prefs.actionNames, get, set)
+    Toggle(tx(R.string.say_it), tx(R.string.say_it_sub), { sp.getBoolean(slot + "Toast", false) }, { sp.edit().putBoolean(slot + "Toast", it).apply() })
+}
+
+/** A range with two points: where a part of the edge begins and ends, in % from the top. */
+@Composable
+fun Span(title: String, v: ClosedFloatingPointRange<Float>, change: (ClosedFloatingPointRange<Float>) -> Unit, done: () -> Unit) {
+    Column(Modifier.padding(18.dp, 10.dp)) {
+        Row {
+            Text(title, Modifier.weight(1f), fontSize = 16.sp, color = Color.White)
+            Text(tx(R.string.edge_span, v.start.toInt(), v.endInclusive.toInt()), color = MaterialTheme.colorScheme.primary)
+        }
+        androidx.compose.material3.RangeSlider(v, change, valueRange = 0f..100f, onValueChangeFinished = done)
     }
 }

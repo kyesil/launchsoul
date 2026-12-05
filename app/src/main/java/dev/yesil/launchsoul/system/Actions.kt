@@ -9,6 +9,10 @@ import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
 import dev.yesil.launchsoul.app
@@ -20,8 +24,21 @@ import dev.yesil.launchsoul.settings.SettingsActivity
 object Actions {
     const val GOOGLE = "com.google.android.googlequicksearchbox"
 
-    fun run(ctx: Context, action: String) {
+    /** Whether the edge gesture at [slot] says in a toast what it did; off unless turned on. Home gestures say nothing. */
+    fun says(ctx: Context, slot: String?) = slot != null && ctx.app.prefs.sp.getBoolean(slot + "Toast", false)
+
+    /** The name of an action as the settings show it. */
+    fun label(ctx: Context, action: String): String = Prefs.actionNames[action]
+        ?: action.takeIf { it.startsWith(Prefs.ACT_APP) }?.let { ctx.app.apps[it.removePrefix(Prefs.ACT_APP)]?.label }
+        ?: action.takeIf { it.startsWith(Prefs.ACT_ACTIVITY) }?.let { tx(R.string.an_activity_x, it.removePrefix(Prefs.ACT_ACTIVITY).substringAfterLast('.')) }
+        ?: action
+
+    /** [slot] is the setting the action came from, such as "edgeTopUp"; its toast switch is read from it. */
+    fun run(ctx: Context, action: String, slot: String? = null) {
         DebugLog.log("action", action.substringBefore(':'))
+        val say = says(ctx, slot)
+        // The torch and the sound say their new state themselves.
+        if (say && action != Prefs.ACT_NONE && action != Prefs.ACT_TORCH && action != Prefs.ACT_SILENT) toast(ctx, label(ctx, action))
         when {
             action == Prefs.ACT_NONE -> {}
             action == Prefs.ACT_NOTIFICATIONS -> panel(ctx, quick = false)
@@ -33,7 +50,69 @@ object Actions {
             action == Prefs.ACT_LOCK -> global(ctx, AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN, tx(R.string.locking))
             action == Prefs.ACT_RECENTS -> global(ctx, AccessibilityService.GLOBAL_ACTION_RECENTS, tx(R.string.act_recents))
             action.startsWith(Prefs.ACT_APP) -> ctx.app.apps.launch(action.removePrefix(Prefs.ACT_APP))
+            action == Prefs.ACT_TORCH -> torch(ctx, say)
+            action == Prefs.ACT_CAMERA -> start(ctx, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+            action == Prefs.ACT_SILENT -> silent(ctx, say)
+            // A moment later, so the haptic and the edge line are not in the picture.
+            action == Prefs.ACT_SCREENSHOT -> ctx.app.main.postDelayed({
+                global(ctx, AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT, tx(R.string.act_screenshot))
+            }, 250)
+            action.startsWith(Prefs.ACT_ACTIVITY) -> activity(ctx, action.removePrefix(Prefs.ACT_ACTIVITY))
         }
+    }
+
+    /** Is the torch on? Kept from the system's callback, which also hears other apps and the quick settings tile. */
+    @Volatile private var torchOn = false
+    private var torchWatched = false
+
+    private fun torch(ctx: Context, say: Boolean) {
+        val cm = ctx.getSystemService(CameraManager::class.java)
+        val id = runCatching {
+            cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+        }.getOrNull()
+        if (id == null) {
+            toast(ctx, tx(R.string.no_torch))
+            return
+        }
+        if (!torchWatched) {
+            torchWatched = true
+            cm.registerTorchCallback(object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    if (cameraId == id) torchOn = enabled
+                }
+            }, ctx.app.main)
+        }
+        val on = !torchOn
+        runCatching { cm.setTorchMode(id, on) }
+            .onSuccess { if (say) toast(ctx, tx(if (on) R.string.torch_on else R.string.torch_off)) }
+            .onFailure { toast(ctx, tx(R.string.no_torch)) }
+    }
+
+    /** Sound on, or silent: fully silent with Do Not Disturb access, otherwise vibrate. */
+    private fun silent(ctx: Context, say: Boolean) {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        val quiet = am.ringerMode != AudioManager.RINGER_MODE_NORMAL
+        val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+        val mode = when {
+            quiet -> AudioManager.RINGER_MODE_NORMAL
+            nm.isNotificationPolicyAccessGranted -> AudioManager.RINGER_MODE_SILENT
+            else -> AudioManager.RINGER_MODE_VIBRATE
+        }
+        runCatching { am.ringerMode = mode }.onFailure {
+            runCatching { am.ringerMode = AudioManager.RINGER_MODE_VIBRATE }
+        }
+        // Vibrating instead of silent is always said, as the user asked for silent.
+        if (say || (!quiet && am.ringerMode == AudioManager.RINGER_MODE_VIBRATE)) toast(ctx, tx(when (am.ringerMode) {
+            AudioManager.RINGER_MODE_NORMAL -> R.string.sound_on
+            AudioManager.RINGER_MODE_SILENT -> R.string.sound_silent
+            else -> R.string.sound_vibrate
+        }))
+    }
+
+    /** "package/class" or "package/.Class"; only activities that other apps may open start. */
+    fun activity(ctx: Context, name: String) {
+        val cn = ComponentName.unflattenFromString(name.trim())
+        if (cn == null || !start(ctx, Intent(Intent.ACTION_MAIN).setComponent(cn))) DebugLog.log("action", "activity failed")
     }
 
     /**

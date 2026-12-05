@@ -336,9 +336,14 @@ class HomeZones(private val service: SoulAccessibility) {
         private fun swipe(up: Boolean) {
             val p = service.app.prefs
             val (x, y) = points[0]
-            val act = when {
-                up -> p.gestureUp
-                x < resources.displayMetrics.widthPixels / 2f -> p.gestureDownLeft
+            val slot = when {
+                up -> "gestureUp"
+                x < resources.displayMetrics.widthPixels / 2f -> "gestureDownLeft"
+                else -> "gestureDownRight"
+            }
+            val act = when (slot) {
+                "gestureUp" -> p.gestureUp
+                "gestureDownLeft" -> p.gestureDownLeft
                 else -> p.gestureDownRight
             }
             DebugLog.log("zone", "swipe ${if (up) "up" else "down"} from ${x.toInt()},${y.toInt()}")

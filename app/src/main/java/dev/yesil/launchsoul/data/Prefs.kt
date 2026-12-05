@@ -12,6 +12,36 @@ import kotlin.reflect.KProperty
 class Prefs(ctx: Context) {
     val sp: SharedPreferences = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
 
+    init {
+        // Before 0.6.0 the edge had one handle: a length in dp and a position in % of the whole screen.
+        if (!sp.contains("edgeTopFrom") && (sp.contains("edgeHeight") || sp.contains("edgePosition") || sp.contains("edgeUp") || sp.contains("edgeDown"))) {
+            val dm = ctx.resources.displayMetrics
+            val screen = dm.heightPixels / dm.density
+            val h = sp.getInt("edgeHeight", 160).toFloat()
+            val y = (screen - h) * sp.getInt("edgePosition", 35) / 100f
+            val top = sp.getInt("tTop", 44)
+            val span = (screen - top - sp.getInt("tBottom", 32)).coerceAtLeast(100f)
+            var from = if (h >= 900) 0 else ((y - top) / span * 100).toInt().coerceIn(0, 80)
+            var to = if (h >= 900) 100 else ((y + h - top) / span * 100).toInt().coerceIn(from + 5, 100)
+            if (to > 90) to = 90
+            if (from > to - 5) from = to - 5
+            sp.edit {
+                putInt("edgeTopFrom", from)
+                putInt("edgeTopTo", to)
+                putString("edgeTopUp", sp.getString("edgeUp", ACT_SEARCH))
+                putString("edgeTopDown", sp.getString("edgeDown", ACT_LOCK))
+                // The old handle had no lower part: it stays off until turned on.
+                putBoolean("edgeBotOn", false)
+                putInt("edgeBotFrom", to)
+                putInt("edgeBotTo", 100)
+                remove("edgeHeight")
+                remove("edgePosition")
+                remove("edgeUp")
+                remove("edgeDown")
+            }
+        }
+    }
+
     // Search icons
     /** Superellipse exponent ×10: 20 circle, 35 rounder, 50 iOS-like, 80 nearly square. */
     var iconCurve by int(50)
@@ -30,11 +60,24 @@ class Prefs(ctx: Context) {
     var edgeLeft by bool(true)
     var edgeRight by bool(true)
     var edgeWidth by int(14)
-    var edgeHeight by int(160)
-    var edgePosition by int(35)
-    var edgeDown by str(ACT_LOCK)
-    var edgeUp by str(ACT_SEARCH)
     var edgeVisible by bool(true)
+
+    // The edge has two parts, upper and lower; from and to are % of the height between the status bar and the bottom gesture area.
+    var edgeTopOn by bool(true)
+    var edgeTopFrom by int(7)
+    var edgeTopTo by int(40)
+    var edgeTopUp by str(ACT_TORCH)
+    var edgeTopDown by str(ACT_SILENT)
+    var edgeBotOn by bool(true)
+    var edgeBotFrom by int(44)
+    var edgeBotTo by int(100)
+    var edgeBotUp by str(ACT_SEARCH)
+    var edgeBotDown by str(ACT_LOCK)
+    /** The lower part works in landscape too, for example while watching a video lying down. */
+    var edgeBotLandscape by bool(true)
+
+    /** Paired Bluetooth devices and what happens when they connect or disconnect, as JSON. */
+    var btRules by str("[]")
 
     // Swipe strips on the phone's own home screen, dp
     var zoneOn by bool(false)
@@ -151,6 +194,13 @@ class Prefs(ctx: Context) {
         const val ACT_LOCK = "lock"
         const val ACT_RECENTS = "recents"
         const val ACT_APP = "app:"
+        const val ACT_TORCH = "torch"
+        const val ACT_CAMERA = "camera"
+        const val ACT_SILENT = "silent"
+        const val ACT_SCREENSHOT = "screenshot"
+
+        /** Followed by an activity as "package/class", typed by the user. */
+        const val ACT_ACTIVITY = "activity:"
 
         val actionNames get() = linkedMapOf(
             ACT_NONE to tx(R.string.act_none),
@@ -162,6 +212,10 @@ class Prefs(ctx: Context) {
             ACT_DIALER to tx(R.string.act_dialer),
             ACT_LOCK to tx(R.string.act_lock),
             ACT_RECENTS to tx(R.string.act_recents),
+            ACT_TORCH to tx(R.string.act_torch),
+            ACT_CAMERA to tx(R.string.act_camera),
+            ACT_SILENT to tx(R.string.act_silent),
+            ACT_SCREENSHOT to tx(R.string.act_screenshot),
         )
     }
 }

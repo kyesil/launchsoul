@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -812,5 +813,52 @@ fun LogScreen() {
         Small(tx(R.string.refresh)) { again++ }
         if (l.isEmpty()) Note(tx(R.string.nothing_yet))
         else Card { for ((t, m) in l) Line(m, clock(t)) }
+    }
+}
+
+/** Paired Bluetooth devices as triggers: something happens when one connects or disconnects. */
+@Composable
+fun BtScreen(tick: Int) {
+    val ctx = LocalContext.current
+    val app = ctx.app
+    var again by remember { mutableIntStateOf(0) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { again++ }
+    val allowed = remember(tick, again) { dev.yesil.launchsoul.auto.Bluetooth.allowed(ctx) }
+    var list by remember(again) { mutableStateOf(dev.yesil.launchsoul.auto.Bluetooth.rules(app)) }
+    val set = { l: List<dev.yesil.launchsoul.auto.BtRule> ->
+        dev.yesil.launchsoul.auto.Bluetooth.save(app, l)
+        list = l
+    }
+    Page(tx(R.string.bt_title)) {
+        if (!allowed) Card {
+            Line(tx(R.string.bt_permission), tx(R.string.bt_permission_sub)) {
+                if (Build.VERSION.SDK_INT >= 31) ask.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+        }
+        for (r in list) Card(r.name) {
+            key(r.addr) {
+                Toggle(tx(R.string.on), "", { r.on }, { b -> set(list.map { if (it.addr == r.addr) it.copy(on = b) else it }) })
+                Choice(tx(R.string.bt_on_connect), dev.yesil.launchsoul.auto.Bluetooth.actionNames, { r.connect }) { a ->
+                    set(list.map { if (it.addr == r.addr) it.copy(connect = a) else it })
+                }
+                Choice(tx(R.string.bt_on_disconnect), dev.yesil.launchsoul.auto.Bluetooth.actionNames, { r.disconnect }) { a ->
+                    set(list.map { if (it.addr == r.addr) it.copy(disconnect = a) else it })
+                }
+                Small(tx(R.string.delete)) { set(list.filter { it.addr != r.addr }) }
+            }
+        }
+        var pick by remember { mutableStateOf(false) }
+        val paired = remember(tick, again, pick) { dev.yesil.launchsoul.auto.Bluetooth.paired(ctx).filter { p -> list.none { it.addr == p.first } } }
+        if (allowed) androidx.compose.foundation.layout.Box {
+            Big(tx(R.string.bt_add)) { pick = true }
+            DropdownMenu(pick, { pick = false }) {
+                if (paired.isEmpty()) DropdownMenuItem({ Text(tx(R.string.bt_none)) }, { pick = false })
+                for ((addr, name) in paired) DropdownMenuItem({ Text(name) }, {
+                    pick = false
+                    set(list + dev.yesil.launchsoul.auto.BtRule(addr, name))
+                })
+            }
+        }
+        Note(tx(R.string.bt_note))
     }
 }

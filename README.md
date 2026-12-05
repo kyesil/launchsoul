@@ -13,7 +13,9 @@ The app has no internet permission. The interface follows the phone's language: 
 - Swipe down on the left for notifications, on the right for quick settings, swipe up for search. Every action can be changed.
 - The areas are adjustable: strips at the sides and a bottom area up to the middle of the screen.
 - Double tap on an empty place of the bottom area locks the screen.
-- Edge handles that also work inside other apps.
+- Edge handles that also work inside other apps: an upper and a lower part, each with its own place and actions. With the keyboard open they move up above it, or shrink in proportion when they do not fit.
+- Gesture actions: notifications, quick settings, search, the phone's own search, Google, keypad, lock, recent apps, torch, camera, sound on / silent, screenshot, any app, or any activity typed as package/class.
+- Bluetooth trigger: something happens when a paired device connects or disconnects (open an app, play or pause media, search, lock).
 
 ### Search
 
@@ -89,6 +91,10 @@ The APK is in `app/build/outputs/apk/release/`. Without a `keystore.properties` 
 | `auto` | Reminders, sleep timer, sleep mode at home |
 | `notif` | Notification history and rules |
 | `data`, `ui`, `settings` | Apps and icons, theme, settings screens |
+
+## Support
+
+The app is free and has no ads. If you like it, you can [support its development](https://kreosus.com/yesil/). The same link is under Settings → About.
 
 ## License
 

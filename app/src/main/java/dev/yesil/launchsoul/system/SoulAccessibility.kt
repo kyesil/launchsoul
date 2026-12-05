@@ -342,39 +342,83 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
         val p = app.prefs
         if (!p.edgeEnabled) return
         if (getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
-        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) return
+        // In landscape only the lower part, and only when it is allowed there.
+        val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (land && !(p.edgeBotOn && p.edgeBotLandscape)) return
         val d = resources.displayMetrics.density
         val screenH = wm.currentBounds().height()
-        // The status bar, the bottom gesture area and the keyboard stay free.
+        // The status bar and the bottom gesture area stay free; the parts are placed in the height between them.
         val top = (p.tTop * d).toInt()
-        val room = minOf(screenH - (p.tBottom * d).toInt(), imeTop) - top
-        if (room <= 0) return
-        val h = (p.edgeHeight * d).toInt().coerceAtMost(room)
-        val y = ((screenH - (p.edgeHeight * d).toInt()) * p.edgePosition / 100f).toInt().coerceIn(top, top + room - h)
-        for (left in listOf(true, false)) {
-            if (left && !p.edgeLeft || !left && !p.edgeRight) continue
-            val lp = WindowManager.LayoutParams(
-                (p.edgeWidth * d).toInt(), h,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT,
-            )
-            lp.gravity = Gravity.TOP or if (left) Gravity.LEFT else Gravity.RIGHT
-            lp.y = y
-            val v = Handle(this, left)
-            runCatching {
-                wm.addView(v, lp)
-                handles += v
+        val span = screenH - (p.tBottom * d).toInt() - top
+        if (span <= 0) return
+        val min = (40 * d).toInt()
+        val t = over[true] ?: (p.edgeTopFrom to p.edgeTopTo)
+        val b = over[false] ?: (p.edgeBotFrom to p.edgeBotTo)
+        val parts = listOf(
+            Part(p.edgeTopOn && !land, t.first, t.second, upper = true),
+            Part(p.edgeBotOn, b.first, b.second, upper = false),
+        ).filter { it.on }
+        if (parts.isEmpty()) return
+        var y = parts.map { (top + span * it.from.coerceIn(0, 100) / 100) to (top + span * it.to.coerceIn(0, 100) / 100) }
+        // With the keyboard open the keys stay free: the parts move up together while they fit above it at full size,
+        // otherwise they shrink in proportion into the room above it.
+        val low = y.maxOf { it.second }
+        if (low > imeTop) {
+            val high = y.minOf { it.first }
+            val room = imeTop - top
+            if (room < min) return
+            y = if (low - high <= imeTop - top) y.map { (a, b) -> (a - (low - imeTop)) to (b - (low - imeTop)) }
+            else y.map { (a, b) -> (top + (a - top).toLong() * room / span).toInt() to (top + (b - top).toLong() * room / span).toInt() }
+        }
+        for ((n, part) in parts.withIndex()) {
+            val (y0, y1) = y[n]
+            if (y1 - y0 < min) continue
+            for (left in listOf(true, false)) {
+                if (left && !p.edgeLeft || !left && !p.edgeRight) continue
+                val lp = WindowManager.LayoutParams(
+                    (p.edgeWidth * d).toInt(), y1 - y0,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT,
+                )
+                lp.gravity = Gravity.TOP or if (left) Gravity.LEFT else Gravity.RIGHT
+                lp.y = y0
+                val v = Handle(this, left, part.upper)
+                runCatching {
+                    wm.addView(v, lp)
+                    handles += v
+                }
             }
         }
+        DebugLog.log("edge", "handles=${handles.size} ime=${if (imeTop == Int.MAX_VALUE) "-" else imeTop} screen=$screenH")
+    }
+
+    private class Part(val on: Boolean, val from: Int, val to: Int, val upper: Boolean)
+
+    /** While a part's place is being set, the handles follow it and are drawn for a moment even when hidden. */
+    private val over = HashMap<Boolean, Pair<Int, Int>>()
+    @Volatile private var previewUntil = 0L
+    private val previewBuild = Runnable { rebuild() }
+    private val previewEnd = Runnable {
+        over.clear()
+        for (h in handles) h.invalidate()
+    }
+
+    fun preview(upper: Boolean, from: Int, to: Int) {
+        over[upper] = from to to
+        previewUntil = SystemClock.uptimeMillis() + 2500
+        app.main.removeCallbacks(previewBuild)
+        app.main.post(previewBuild)
+        app.main.removeCallbacks(previewEnd)
+        app.main.postDelayed(previewEnd, 2600)
     }
 
     private fun WindowManager.currentBounds(): Rect =
         if (android.os.Build.VERSION.SDK_INT >= 30) maximumWindowMetrics.bounds
         else resources.displayMetrics.let { Rect(0, 0, it.widthPixels, it.heightPixels) }
 
-    private inner class Handle(ctx: Context, val left: Boolean) : View(ctx) {
+    private inner class Handle(ctx: Context, val left: Boolean, val upper: Boolean) : View(ctx) {
         private val d = resources.displayMetrics.density
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66FFFFFF }
         private var sx = 0f
@@ -386,7 +430,9 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
         }
 
         override fun onDraw(c: Canvas) {
-            if (!app.prefs.edgeVisible) return
+            val preview = SystemClock.uptimeMillis() < previewUntil
+            if (!app.prefs.edgeVisible && !preview) return
+            paint.color = if (preview) 0xDDFFFFFF.toInt() else 0x66FFFFFF
             val w = 3 * d
             val x = if (left) 0f else width - w
             c.drawRoundRect(x, 0f, x + w, height.toFloat(), w, w, paint)
@@ -408,7 +454,15 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
                     if (abs(dy) >= app.prefs.tEdgeSwipe * d && abs(dy) > 1.5f * abs(dx)) {
                         done = true
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        Actions.run(this@SoulAccessibility, if (dy > 0) app.prefs.edgeDown else app.prefs.edgeUp)
+                        val p = app.prefs
+                        val slot = if (upper) (if (dy > 0) "edgeTopDown" else "edgeTopUp") else if (dy > 0) "edgeBotDown" else "edgeBotUp"
+                        val act = when (slot) {
+                            "edgeTopDown" -> p.edgeTopDown
+                            "edgeTopUp" -> p.edgeTopUp
+                            "edgeBotDown" -> p.edgeBotDown
+                            else -> p.edgeBotUp
+                        }
+                        Actions.run(this@SoulAccessibility, act, slot)
                     } else if (abs(dx) >= 32 * d && abs(dx) > abs(dy) && (dx > 0) == left) {
                         // The handle covers the system's back area, so it gives "back" itself.
                         done = true
