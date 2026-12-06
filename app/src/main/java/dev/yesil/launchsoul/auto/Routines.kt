@@ -19,6 +19,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.text.Html
 import android.text.TextUtils
+import androidx.core.net.toUri
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
@@ -123,6 +124,7 @@ object Routines {
     private const val CH_LOUD = "routine_loud"
     private const val CH_QUIET = "routine_quiet"
     const val A_ALARM = "dev.yesil.launchsoul.ROUTINE"
+    const val A_RESUME = "dev.yesil.launchsoul.ROUTINE_RESUME"
 
     // ---- storage
 
@@ -342,6 +344,7 @@ object Routines {
 
     private fun end(app: App, r: Routine, why: String) {
         app.main.removeCallbacksAndMessages(token(r.id))
+        app.getSystemService(AlarmManager::class.java).cancel(resumeIntent(app, r.id, 0, false, emptyMap()))
         app.history.log(tx(R.string.log_routine_end, r.name, why))
         undo(app, r.id)
         // The notifications kept while the routine ran go with it.
@@ -452,19 +455,47 @@ object Routines {
      * Runs the steps one after the other; a wait holds the rest back. [record]: keep what is changed, to undo it later.
      * [vars]: what the notification steps may fill in, besides the clock and the battery.
      */
-    private fun run(app: App, r: Routine, record: Boolean, vars: Map<String, String>) {
+    private fun run(app: App, r: Routine, record: Boolean, vars: Map<String, String>, from: Int = 0) {
         val tok = token(r.id)
         app.main.removeCallbacksAndMessages(tok)
-        var at = SystemClock.uptimeMillis()
-        for (s in r.steps) {
+        if (from == 0) app.getSystemService(AlarmManager::class.java).cancel(resumeIntent(app, r.id, 0, record, vars))
+        val start = SystemClock.uptimeMillis()
+        var at = start
+        for ((i, s) in r.steps.withIndex()) {
+            if (i < from) continue
             if (s.startsWith("wait:")) {
                 at += (s.removePrefix("wait:").toLongOrNull() ?: 0) * 1000
+                // The handler's clock stops while the phone sleeps: a long wait goes to an alarm, which wakes it.
+                if (at - start >= 60_000) {
+                    val due = SystemClock.elapsedRealtime() + (at - start)
+                    val am = app.getSystemService(AlarmManager::class.java)
+                    val p = resumeIntent(app, r.id, i + 1, record, vars)
+                    if (canExact(app)) am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, due, p)
+                    else am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, due, p)
+                    return
+                }
                 continue
             }
             app.main.postAtTime({ runCatching { step(app, r, s, record, vars) }.onFailure { DebugLog.log("routine", "step", it) } }, tok, at)
             // A little room between steps, so an app that opens is not covered by the next one at once.
             at += 300
         }
+    }
+
+    // One alarm per routine: the data makes it its own, the extras say where to go on.
+    private fun resumeIntent(app: App, id: Long, from: Int, record: Boolean, vars: Map<String, String>) = PendingIntent.getBroadcast(
+        app, 8,
+        Intent(app, AutoReceiver::class.java).setAction(A_RESUME).setData("routine:$id".toUri())
+            .putExtra("id", id).putExtra("from", from).putExtra("record", record).putExtra("vars", HashMap(vars)),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** From the alarm of a long wait: the steps after it run. */
+    @Suppress("UNCHECKED_CAST", "DEPRECATION")
+    fun resume(app: App, i: Intent) {
+        val r = get(app, i.getLongExtra("id", 0)) ?: return
+        val vars = (i.getSerializableExtra("vars") as? HashMap<String, String>) ?: emptyMap()
+        app.main.post { run(app, r, i.getBooleanExtra("record", false), vars, i.getIntExtra("from", 0)) }
     }
 
     private fun step(app: App, r: Routine, s: String, record: Boolean, vars: Map<String, String>) {
@@ -614,10 +645,12 @@ object Routines {
         "notify" to tx(R.string.st_notify),
     )
 
+    /** "1 h 5 min", "30 s": only the parts that are not zero. */
+    fun duration(secs: Int): String = listOf(secs / 3600 to R.string.unit_h, secs / 60 % 60 to R.string.unit_min, secs % 60 to R.string.unit_s)
+        .filter { it.first > 0 }.joinToString(" ") { tx(it.second, it.first) }.ifEmpty { tx(R.string.unit_s, 0) }
+
     fun stepLabel(ctx: Context, s: String): String = when {
-        s.startsWith("wait:") -> (s.removePrefix("wait:").toIntOrNull() ?: 0).let {
-            if (it % 60 == 0 && it > 0) tx(R.string.st_wait_min, it / 60) else tx(R.string.st_wait_sec, it)
-        }
+        s.startsWith("wait:") -> tx(R.string.st_wait_x, duration(s.removePrefix("wait:").toIntOrNull() ?: 0))
         s.startsWith("volume:media:") -> tx(R.string.st_volume_media_x, s.substringAfterLast(':'))
         s.startsWith("volume:ring:") -> tx(R.string.st_volume_ring_x, s.substringAfterLast(':'))
         s.startsWith("notify:") -> Note.of(s).let { n ->

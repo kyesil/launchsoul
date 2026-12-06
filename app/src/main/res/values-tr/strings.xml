@@ -544,8 +544,13 @@
     <string name="why_bt">Bluetooth</string>
     <string name="why_time">saat</string>
     <string name="st_wait">Bekle</string>
-    <string name="st_wait_sec">%1$d sn bekle</string>
-    <string name="st_wait_min">%1$d dk bekle</string>
+    <string name="st_wait_x">%1$s bekle</string>
+    <string name="wait_hours">Saat</string>
+    <string name="wait_minutes">Dakika</string>
+    <string name="wait_seconds">Saniye</string>
+    <string name="unit_h">%1$d sa</string>
+    <string name="unit_min">%1$d dk</string>
+    <string name="unit_s">%1$d sn</string>
     <string name="st_dnd_priority">Rahatsız Etmeyin: yalnızca öncelikli</string>
     <string name="st_dnd_alarms">Rahatsız Etmeyin: yalnızca alarmlar</string>
     <string name="st_dnd_total">Rahatsız Etmeyin: tam sessizlik</string>

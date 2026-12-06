@@ -50,6 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import dev.yesil.launchsoul.R
@@ -305,7 +307,7 @@ fun RoutineEditor(id: Long, tick: Int, back: () -> Unit) {
             }, { ask = null }) {
                 put(it.step())
             }
-            a.step == "wait" -> NumberAsk(tx(R.string.st_wait), 1..600, old?.removePrefix("wait:")?.toIntOrNull() ?: 10, ::waitText, { ask = null }) { put("wait:$it") }
+            a.step == "wait" -> WaitAsk(old?.removePrefix("wait:")?.toIntOrNull() ?: 600, { ask = null }) { put("wait:$it") }
             else -> NumberAsk(Routines.stepLabel(ctx, a.step), 0..100, old?.substringAfterLast(':')?.toIntOrNull() ?: 50, { "$it %" }, { ask = null }) {
                 put(a.step + ":" + it)
             }
@@ -320,11 +322,6 @@ private fun askKey(s: String) = when {
 }
 
 private fun editable(s: String) = s.startsWith("wait:") || s.startsWith("notify:") || s.startsWith("volume:")
-
-/** 1..60 seconds one by one, then minutes. */
-private fun waitText(v: Int) = if (v <= 60) tx(R.string.st_wait_sec, v) else tx(R.string.st_wait_min, v - 59)
-
-private fun waitSeconds(v: Int) = if (v <= 60) v else (v - 59) * 60
 
 @Composable
 private fun TriggerRow(t: Trigger, set: (Trigger) -> Unit, chooseApp: () -> Unit, remove: () -> Unit) {
@@ -380,18 +377,48 @@ private fun TriggerRow(t: Trigger, set: (Trigger) -> Unit, chooseApp: () -> Unit
 
 @Composable
 private fun NumberAsk(title: String, range: IntRange, start: Int, show: (Int) -> String, close: () -> Unit, done: (Int) -> Unit) {
-    // The wait slider runs over seconds then minutes; its value is turned back into seconds.
-    val wait = range.last == 600
-    var v by remember { mutableIntStateOf(if (wait) (if (start <= 60) start else start / 60 + 59) else start) }
+    var v by remember { mutableIntStateOf(start) }
     AlertDialog(
         onDismissRequest = close,
-        confirmButton = { TextButton({ done(if (wait) waitSeconds(v) else v) }) { Text(tx(R.string.ok)) } },
+        confirmButton = { TextButton({ done(v) }) { Text(tx(R.string.ok)) } },
         dismissButton = { TextButton(close) { Text(tx(R.string.cancel_word)) } },
         title = { Text(title) },
         text = {
             Column {
                 Text(show(v), color = MaterialTheme.colorScheme.primary, fontSize = 20.sp)
-                Slider(v.toFloat(), { v = it.toInt() }, valueRange = range.first.toFloat()..(if (wait) 119f else range.last.toFloat()))
+                Slider(v.toFloat(), { v = it.toInt() }, valueRange = range.first.toFloat()..range.last.toFloat())
+            }
+        },
+    )
+}
+
+/** Hours, minutes and seconds typed in; [start] and the answer are seconds. */
+@Composable
+private fun WaitAsk(start: Int, close: () -> Unit, done: (Int) -> Unit) {
+    var h by remember { mutableStateOf((start / 3600).toString()) }
+    var m by remember { mutableStateOf((start / 60 % 60).toString()) }
+    var s by remember { mutableStateOf((start % 60).toString()) }
+    val total = (h.toIntOrNull() ?: 0) * 3600 + (m.toIntOrNull() ?: 0) * 60 + (s.toIntOrNull() ?: 0)
+    val field = @Composable { v: String, set: (String) -> Unit, label: Int, mod: Modifier ->
+        OutlinedTextField(
+            v, { t -> set(t.filter(Char::isDigit).take(3)) }, mod, singleLine = true,
+            label = { Text(tx(label)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        confirmButton = { TextButton({ done(total) }, enabled = total > 0) { Text(tx(R.string.ok)) } },
+        dismissButton = { TextButton(close) { Text(tx(R.string.cancel_word)) } },
+        title = { Text(tx(R.string.st_wait)) },
+        text = {
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    field(h, { h = it }, R.string.wait_hours, Modifier.weight(1f))
+                    field(m, { m = it }, R.string.wait_minutes, Modifier.weight(1f))
+                    field(s, { s = it }, R.string.wait_seconds, Modifier.weight(1f))
+                }
+                Spacer(Modifier.size(8.dp))
+                Text(if (total > 0) tx(R.string.st_wait_x, Routines.duration(total)) else "—", color = MaterialTheme.colorScheme.primary)
             }
         },
     )

@@ -92,6 +92,7 @@ class AutoReceiver : BroadcastReceiver() {
                     A_TIMER_STOP -> SleepTimer.cancel(app)
                     A_DND -> HomeDnd.evaluate(app, "saat")
                     Routines.A_ALARM -> Routines.alarm(app)
+                    Routines.A_RESUME -> Routines.resume(app, i)
                     else -> { // boot, update, clock or time zone change, exact alarm permission
                         Reminders.rescheduleAll(app)
                         SleepTimer.restore(app)

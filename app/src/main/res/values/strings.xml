@@ -545,8 +545,13 @@
     <string name="why_bt">Bluetooth</string>
     <string name="why_time">time</string>
     <string name="st_wait">Wait</string>
-    <string name="st_wait_sec">Wait %1$d s</string>
-    <string name="st_wait_min">Wait %1$d min</string>
+    <string name="st_wait_x">Wait %1$s</string>
+    <string name="wait_hours">Hours</string>
+    <string name="wait_minutes">Minutes</string>
+    <string name="wait_seconds">Seconds</string>
+    <string name="unit_h">%1$d h</string>
+    <string name="unit_min">%1$d min</string>
+    <string name="unit_s">%1$d s</string>
     <string name="st_dnd_priority">Do Not Disturb: priority only</string>
     <string name="st_dnd_alarms">Do Not Disturb: alarms only</string>
     <string name="st_dnd_total">Do Not Disturb: total silence</string>
