@@ -17,11 +17,14 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.Html
+import android.text.TextUtils
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import dev.yesil.launchsoul.App
 import dev.yesil.launchsoul.R
+import dev.yesil.launchsoul.core.fold
 import dev.yesil.launchsoul.data.Prefs
 import dev.yesil.launchsoul.system.Actions
 import dev.yesil.launchsoul.system.DebugLog
@@ -31,6 +34,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /**
  * One condition of a routine. [type] says which, the other fields what of it:
@@ -44,22 +49,27 @@ import java.time.ZoneId
  * - headset: wired headphones in ([n] 1) or out (0)
  * - app: the app [a] (named [b]) is in front
  * - call: the phone rings ([n] 0) or a call is going on (1)
+ * - notif: a notification comes from the app [a] (named [b]; empty is any app) with the words [c] in it (empty is any)
  * [days] has a bit for each day, Monday first.
  */
-data class Trigger(val type: String, val a: String = "", val b: String = "", val n: Int = 0, val m: Int = 0, val days: Int = ALL_DAYS) {
+data class Trigger(
+    val type: String, val a: String = "", val b: String = "", val n: Int = 0, val m: Int = 0, val days: Int = ALL_DAYS, val c: String = "",
+) {
     /** Happens at a moment, rather than holding for a while. */
-    val moment get() = type == T_MANUAL || type == T_TIME
+    val moment get() = type == T_MANUAL || type == T_TIME || type == T_NOTIF
 
-    fun json(): JSONObject = JSONObject().put("type", type).put("a", a).put("b", b).put("n", n).put("m", m).put("days", days)
+    fun json(): JSONObject = JSONObject().put("type", type).put("a", a).put("b", b).put("n", n).put("m", m).put("days", days).put("c", c)
 
     companion object {
-        fun of(o: JSONObject) = Trigger(o.getString("type"), o.optString("a"), o.optString("b"), o.optInt("n"), o.optInt("m"), o.optInt("days", ALL_DAYS))
+        fun of(o: JSONObject) = Trigger(
+            o.getString("type"), o.optString("a"), o.optString("b"), o.optInt("n"), o.optInt("m"), o.optInt("days", ALL_DAYS), o.optString("c"),
+        )
     }
 }
 
 /**
  * Steps are the gesture actions (Prefs.ACT_*, apps, contacts…) or these: "wait:<seconds>", "dnd:off|priority|alarms|total",
- * "ringer:normal|vibrate|silent", "volume:media|ring:<percent>", "rotate:1|0", "notify:<text>", Bluetooth.ACT_PLAY/PAUSE.
+ * "ringer:normal|vibrate|silent", "volume:media|ring:<percent>", "rotate:1|0", "notify:<Note.json>", Bluetooth.ACT_PLAY/PAUSE.
  * With [restore], what the steps changed of Do Not Disturb, the sound and the rotation goes back when the conditions end.
  */
 data class Routine(
@@ -83,10 +93,35 @@ const val T_BATTERY = "battery"
 const val T_HEADSET = "headset"
 const val T_APP = "app"
 const val T_CALL = "call"
+const val T_NOTIF = "notif"
+
+/**
+ * What a "notify:" step shows. [style]: sound, silent, sticky (stays until the routine ends) or toast.
+ * [title] and [text] may hold {routine}, {why}, {time}, {date}, {battery}, {app}, {title}, {text}; **bold**, _italic_.
+ * An old step held only the text.
+ */
+data class Note(val style: String = N_SOUND, val title: String = "{routine}", val text: String = "") {
+    fun step() = "notify:" + JSONObject().put("s", style).put("t", title).put("x", text)
+
+    companion object {
+        fun of(step: String): Note {
+            val raw = step.removePrefix("notify:")
+            if (!raw.startsWith("{")) return Note(text = raw)
+            val o = runCatching { JSONObject(raw) }.getOrNull() ?: return Note(text = raw)
+            return Note(o.optString("s", N_SOUND), o.optString("t"), o.optString("x"))
+        }
+    }
+}
+
+const val N_SOUND = "sound"
+const val N_SILENT = "silent"
+const val N_STICKY = "sticky"
+const val N_TOAST = "toast"
 
 object Routines {
     const val ACT_ROUTINE = "routine:"
-    private const val CH = "routine"
+    private const val CH_LOUD = "routine_loud"
+    private const val CH_QUIET = "routine_quiet"
     const val A_ALARM = "dev.yesil.launchsoul.ROUTINE"
 
     // ---- storage
@@ -291,7 +326,7 @@ object Routines {
                 now += r.id
                 setActive(app, now)
                 app.history.log(tx(R.string.log_routine_start, r.name, why))
-                run(app, r, record = r.restore)
+                run(app, r, record = r.restore, vars = mapOf("why" to why))
             } else if (!ok && was) {
                 now -= r.id
                 setActive(app, now)
@@ -309,6 +344,9 @@ object Routines {
         app.main.removeCallbacksAndMessages(token(r.id))
         app.history.log(tx(R.string.log_routine_end, r.name, why))
         undo(app, r.id)
+        // The notifications kept while the routine ran go with it.
+        val nm = app.getSystemService(NotificationManager::class.java)
+        runCatching { nm.activeNotifications.filter { it.tag == tag(r.id) && it.isOngoing }.forEach { nm.cancel(it.tag, it.id) } }
     }
 
     /** By hand, by a gesture or by the Run button: the steps run whatever the conditions say. */
@@ -318,7 +356,35 @@ object Routines {
             return
         }
         app.history.log(tx(R.string.log_routine_run, r.name))
-        run(app, r, record = false)
+        run(app, r, record = false, vars = mapOf("why" to tx(R.string.why_hand)))
+    }
+
+    /** Is any routine waiting for a notification? */
+    fun wantsNotifications(app: App) = all(app).any { r -> r.on && r.triggers.any { it.type == T_NOTIF } }
+
+    private val seen = HashMap<String, Long>()
+
+    /** From the notification listener, on the main thread: the routines this notification starts run. */
+    fun notification(app: App, key: String, pkg: String, title: String, text: String) {
+        val list = all(app).filter { r -> r.on && r.triggers.any { it.type == T_NOTIF } }
+        if (list.isEmpty()) return
+        val words = fold("$title $text")
+        val now = System.currentTimeMillis()
+        for (r in list) {
+            val t = r.triggers.firstOrNull {
+                it.type == T_NOTIF && (it.a.isEmpty() || it.a == pkg) && (it.c.isBlank() || words.contains(fold(it.c.trim())))
+            } ?: continue
+            // An app that posts the same words again under the same key (an update, a progress) counts once.
+            val k = "${r.id}|$key|${words.hashCode()}"
+            if (now - (seen[k] ?: 0) < 10 * 60_000L) continue
+            if (seen.size > 500) seen.clear()
+            seen[k] = now
+            if (!r.triggers.filter { it !== t && !it.moment }.all { holds(app, it) }) continue
+            val label = app.apps.labelOf(pkg)
+            DebugLog.log("routine", "notif ${r.id} $pkg")
+            app.history.log(tx(R.string.log_routine_start, r.name, tx(R.string.why_notif_x, label)))
+            run(app, r, record = false, vars = mapOf("why" to tx(R.string.why_notif_x, label), "app" to label, "title" to title, "text" to text))
+        }
     }
 
     // ---- the clock
@@ -368,7 +434,7 @@ object Routines {
             // The other conditions must hold at this moment.
             if (r.triggers.filter { it !== t && !it.moment }.all { holds(app, it) }) {
                 app.history.log(tx(R.string.log_routine_start, r.name, tx(R.string.why_time)))
-                app.main.post { run(app, r, record = false) }
+                app.main.post { run(app, r, record = false, vars = mapOf("why" to tx(R.string.why_time))) }
             }
         }
         signal(app, tx(R.string.why_time))
@@ -382,8 +448,11 @@ object Routines {
 
     private fun token(id: Long) = synchronized(tokens) { tokens.getOrPut(id) { Any() } }
 
-    /** Runs the steps one after the other; a wait holds the rest back. [record]: keep what is changed, to undo it later. */
-    private fun run(app: App, r: Routine, record: Boolean) {
+    /**
+     * Runs the steps one after the other; a wait holds the rest back. [record]: keep what is changed, to undo it later.
+     * [vars]: what the notification steps may fill in, besides the clock and the battery.
+     */
+    private fun run(app: App, r: Routine, record: Boolean, vars: Map<String, String>) {
         val tok = token(r.id)
         app.main.removeCallbacksAndMessages(tok)
         var at = SystemClock.uptimeMillis()
@@ -392,13 +461,13 @@ object Routines {
                 at += (s.removePrefix("wait:").toLongOrNull() ?: 0) * 1000
                 continue
             }
-            app.main.postAtTime({ runCatching { step(app, r, s, record) }.onFailure { DebugLog.log("routine", "step", it) } }, tok, at)
+            app.main.postAtTime({ runCatching { step(app, r, s, record, vars) }.onFailure { DebugLog.log("routine", "step", it) } }, tok, at)
             // A little room between steps, so an app that opens is not covered by the next one at once.
             at += 300
         }
     }
 
-    private fun step(app: App, r: Routine, s: String, record: Boolean) {
+    private fun step(app: App, r: Routine, s: String, record: Boolean, vars: Map<String, String>) {
         val ctx: Context = SoulAccessibility.instance ?: app
         val am = app.getSystemService(AudioManager::class.java)
         val nm = app.getSystemService(NotificationManager::class.java)
@@ -437,14 +506,7 @@ object Routines {
                 if (record) keep(app, r.id, "rotate", Settings.System.getInt(app.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0).toString())
                 Settings.System.putInt(app.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (s == "rotate:1") 1 else 0)
             }
-            s.startsWith("notify:") -> {
-                nm.createNotificationChannel(NotificationChannel(CH, tx(R.string.routines), NotificationManager.IMPORTANCE_DEFAULT))
-                nm.notify(
-                    ("routine" + r.id).hashCode(),
-                    Notification.Builder(app, CH).setSmallIcon(R.drawable.ic_bell).setContentTitle(r.name)
-                        .setContentText(s.removePrefix("notify:")).setAutoCancel(true).build(),
-                )
-            }
+            s.startsWith("notify:") -> show(app, r, Note.of(s), vars)
             s.startsWith(ACT_ROUTINE) -> {} // no routine starts another
             s == Bluetooth.ACT_PLAY || s == Bluetooth.ACT_PAUSE -> Bluetooth.run(ctx, s)
             else -> Actions.run(ctx, s)
@@ -452,6 +514,60 @@ object Routines {
     }
 
     private fun log(app: App, r: Routine, msg: Int) = app.history.log(r.name + ": " + tx(msg))
+
+    private fun tag(id: Long) = "routine$id"
+
+    /** Puts the values in: {routine}, {why}, {time}, {date}, {battery}, and what a notification brought. */
+    fun fill(app: App, r: Routine, s: String, vars: Map<String, String>): String {
+        val now = LocalDateTime.now()
+        return Regex("\\{(\\w+)\\}").replace(s) { m ->
+            when (val k = m.groupValues[1]) {
+                "routine" -> r.name
+                "time" -> hhmm(now.hour * 60 + now.minute)
+                "date" -> now.toLocalDate().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+                "battery" -> "${battery(app).second} %"
+                "app", "title", "text", "why" -> vars[k] ?: ""
+                else -> m.value
+            }
+        }
+    }
+
+    /** **bold**, _italic_, and the lines kept. */
+    fun styled(s: String): CharSequence {
+        // A marker left empty by a missing value is dropped rather than shown.
+        val h = TextUtils.htmlEncode(s.replace("****", "").replace(Regex("(?<!\\w)__(?!\\w)"), ""))
+            .replace(Regex("\\*\\*(.+?)\\*\\*"), "<b>$1</b>")
+            .replace(Regex("(?<!\\w)_(.+?)_(?!\\w)"), "<i>$1</i>")
+            .replace("\n", "<br>")
+        return Html.fromHtml(h, Html.FROM_HTML_MODE_LEGACY)
+    }
+
+    private fun plain(s: String) = styled(s).toString()
+
+    fun show(app: App, r: Routine, n: Note, vars: Map<String, String>) {
+        val title = fill(app, r, n.title, vars).trim()
+        val text = fill(app, r, n.text, vars).trim()
+        if (n.style == N_TOAST) {
+            Actions.toast(app, plain(text.ifEmpty { title }))
+            return
+        }
+        val nm = app.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CH_LOUD, tx(R.string.ch_routine_loud), NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_QUIET, tx(R.string.ch_routine_quiet), NotificationManager.IMPORTANCE_LOW))
+        // Kept while the routine runs; one that runs at a moment keeps it until it is swiped away.
+        val sticky = n.style == N_STICKY
+        val body = styled(text)
+        val b = Notification.Builder(app, if (n.style == N_SOUND) CH_LOUD else CH_QUIET)
+            .setSmallIcon(R.drawable.ic_bell)
+            .setContentTitle(styled(title.ifEmpty { r.name }))
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setShowWhen(true)
+            .setAutoCancel(!sticky)
+            .setOngoing(sticky && !r.moment)
+        // Each notification that starts it gets its own; the same step run again by hand replaces its last one.
+        nm.notify(tag(r.id), (n.style + n.title + n.text + vars["title"] + vars["text"]).hashCode(), b.build())
+    }
 
     /** The value before the routine changed it; only the first one counts. */
     private fun keep(app: App, id: Long, key: String, value: String) {
@@ -504,9 +620,20 @@ object Routines {
         }
         s.startsWith("volume:media:") -> tx(R.string.st_volume_media_x, s.substringAfterLast(':'))
         s.startsWith("volume:ring:") -> tx(R.string.st_volume_ring_x, s.substringAfterLast(':'))
-        s.startsWith("notify:") -> tx(R.string.st_notify_x, s.removePrefix("notify:"))
+        s.startsWith("notify:") -> Note.of(s).let { n ->
+            tx(R.string.st_notify_x, noteStyle(n.style), plain(n.text.ifBlank { n.title }).replace('\n', ' ').take(60))
+        }
         else -> extraNames()[s] ?: Actions.label(ctx, s)
     }
+
+    fun noteStyle(s: String) = tx(
+        when (s) {
+            N_SILENT -> R.string.n_silent
+            N_STICKY -> R.string.n_sticky
+            N_TOAST -> R.string.n_toast
+            else -> R.string.n_sound
+        },
+    )
 
     fun dayLetters() = tx(R.string.day_letters).split(',')
 
@@ -533,6 +660,7 @@ object Routines {
         T_HEADSET -> tx(if (t.n == 1) R.string.tr_headset_in else R.string.tr_headset_out)
         T_APP -> tx(R.string.tr_app_x, t.b.ifEmpty { t.a })
         T_CALL -> tx(if (t.n == 0) R.string.tr_ringing else R.string.tr_in_call)
+        T_NOTIF -> tx(R.string.tr_notif_x, t.b.ifEmpty { tx(R.string.every_app) }) + (if (t.c.isBlank()) "" else " · “${t.c.trim()}”")
         else -> t.type
     }
 

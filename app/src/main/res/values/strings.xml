@@ -523,7 +523,7 @@
     <string name="routine_if">If</string>
     <string name="routine_if_none">No condition: it runs only by hand or by a gesture.</string>
     <string name="routine_add_if">+ Add condition</string>
-    <string name="routine_and_note">All the conditions must hold together.</string>
+    <string name="routine_and_note">All the conditions must hold together: the routine starts when the last of them comes true and ends as soon as one stops. A time or a notification is a moment: the routine runs then, if the others hold at that moment.</string>
     <string name="routine_then">Then</string>
     <string name="routine_then_none">No action yet.</string>
     <string name="routine_add_then">+ Add action</string>
@@ -561,7 +561,7 @@
     <string name="st_rotate_on">Auto-rotate on</string>
     <string name="st_rotate_off">Auto-rotate off</string>
     <string name="st_notify">Show a notification</string>
-    <string name="st_notify_x">Notification: %1$s</string>
+    <string name="st_notify_x">Notification (%1$s): %2$s</string>
     <string name="day_letters">Mo,Tu,We,Th,Fr,Sa,Su</string>
     <string name="every_day">every day</string>
     <string name="weekdays">weekdays</string>
@@ -599,4 +599,26 @@
     <string name="tr_no">No</string>
     <string name="tr_app_change">Choose the app</string>
     <string name="tr_wifi_now">Use the network I am on now</string>
+    <string name="why_hand">by hand</string>
+    <string name="why_notif_x">notification from %1$s</string>
+    <string name="ch_routine_loud">Routines: with sound</string>
+    <string name="ch_routine_quiet">Routines: silent</string>
+    <string name="n_sound">with sound</string>
+    <string name="n_silent">silent</string>
+    <string name="n_sticky">sticky</string>
+    <string name="n_toast">toast</string>
+    <string name="tr_notif">Notification arrives</string>
+    <string name="tr_notif_x">Notification (%1$s)</string>
+    <string name="tr_any_app">Any app</string>
+    <string name="tr_pick_app">Choose app</string>
+    <string name="tr_notif_words">Containing the words (optional)</string>
+    <string name="routine_needs_listener">Needs notification access to see notifications</string>
+    <string name="note_title">Title</string>
+    <string name="note_text">Text</string>
+    <string name="note_help">Fill in: {routine} {why} {time} {date} {battery}; from the notification that started it: {app} {title} {text}. **bold**, _italic_, new lines are kept.</string>
+    <string name="note_sticky_help">Stays while the routine runs and goes when it ends; after a one-off run it stays until swiped away.</string>
+    <string name="note_try">Try</string>
+    <string name="note_eg_app">Example app</string>
+    <string name="note_eg_title">Example title</string>
+    <string name="note_eg_text">Example text of the notification</string>
 </resources>

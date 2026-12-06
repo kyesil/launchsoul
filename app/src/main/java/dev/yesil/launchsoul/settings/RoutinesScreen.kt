@@ -10,6 +10,11 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,6 +66,13 @@ import dev.yesil.launchsoul.auto.T_CALL
 import dev.yesil.launchsoul.auto.T_CHARGING
 import dev.yesil.launchsoul.auto.T_HEADSET
 import dev.yesil.launchsoul.auto.T_MANUAL
+import dev.yesil.launchsoul.auto.T_NOTIF
+import dev.yesil.launchsoul.auto.N_SILENT
+import dev.yesil.launchsoul.auto.N_SOUND
+import dev.yesil.launchsoul.auto.N_STICKY
+import dev.yesil.launchsoul.auto.N_TOAST
+import dev.yesil.launchsoul.auto.Note as RNote
+import dev.yesil.launchsoul.notif.Listener
 import dev.yesil.launchsoul.auto.T_PERIOD
 import dev.yesil.launchsoul.auto.T_TIME
 import dev.yesil.launchsoul.auto.T_WIFI
@@ -117,7 +129,7 @@ fun RoutinesScreen(tick: Int, go: (String) -> Unit) {
 private val TRIGGERS = listOf(
     T_MANUAL to R.string.tr_manual, T_TIME to R.string.tr_time, T_PERIOD to R.string.tr_period, T_BT to R.string.tr_bt,
     T_WIFI to R.string.tr_wifi, T_CHARGING to R.string.tr_charging_word, T_BATTERY to R.string.tr_battery, T_HEADSET to R.string.tr_headset,
-    T_APP to R.string.tr_app, T_CALL to R.string.tr_call,
+    T_APP to R.string.tr_app, T_CALL to R.string.tr_call, T_NOTIF to R.string.tr_notif,
 )
 
 private fun pickTime(ctx: Context, m: Int, set: (Int) -> Unit) =
@@ -150,6 +162,7 @@ fun RoutineEditor(id: Long, tick: Int, back: () -> Unit) {
     val needPhone = remember(tick, again, cur.triggers) {
         cur.triggers.any { it.type == T_CALL } && !hasPermission(ctx, Manifest.permission.READ_PHONE_STATE)
     }
+    val needListener = remember(tick, again, cur.triggers) { cur.triggers.any { it.type == T_NOTIF } && !Listener.allowed(ctx) }
     val setT = { i: Int, t: Trigger -> save(cur.copy(triggers = cur.triggers.toMutableList().also { it[i] = t })) }
 
     Page(cur.name.ifBlank { tx(R.string.routine_new) }) {
@@ -171,6 +184,7 @@ fun RoutineEditor(id: Long, tick: Int, back: () -> Unit) {
                 ctx.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, ("package:" + ctx.packageName).toUri()))
             }
         }
+        if (needListener) Card { Line(tx(R.string.routine_needs_listener), tx(R.string.tap_to_allow)) { ctx.startActivity(Intent(Listener.settingsAction)) } }
         if (needPhone) Card { Line(tx(R.string.routine_needs_phone), tx(R.string.tap_to_allow)) { perm.launch(Manifest.permission.READ_PHONE_STATE) } }
 
         // ---- if
@@ -205,6 +219,7 @@ fun RoutineEditor(id: Long, tick: Int, back: () -> Unit) {
                                 save(cur.copy(triggers = cur.triggers + Trigger(T_CALL)))
                             }
                             T_MANUAL -> save(cur.copy(triggers = cur.triggers + Trigger(T_MANUAL)))
+                            T_NOTIF -> save(cur.copy(triggers = cur.triggers + Trigger(T_NOTIF)))
                             else -> save(cur.copy(triggers = cur.triggers + Trigger(type, n = 1)))
                         }
                     })
@@ -227,7 +242,7 @@ fun RoutineEditor(id: Long, tick: Int, back: () -> Unit) {
             cur.steps.forEachIndexed { i, s ->
                 key(i, s) {
                     Row(
-                        Modifier.fillMaxWidth().clickable(enabled = editable(s)) { ask = Ask(s.substringBeforeLast(':'), i) }.padding(14.dp, 8.dp),
+                        Modifier.fillMaxWidth().clickable(enabled = editable(s)) { ask = Ask(askKey(s), i) }.padding(14.dp, 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ActIcon(s, 30.dp)
@@ -259,7 +274,8 @@ fun RoutineEditor(id: Long, tick: Int, back: () -> Unit) {
         val at = appPick
         ActionSheet(tx(R.string.tr_app), emptyMap(), "", appsOnly = true, close = { appPick = -1 }) { a ->
         val info = a.takeIf { it.startsWith(Prefs.ACT_APP) }?.let { app.apps[it.removePrefix(Prefs.ACT_APP)] } ?: return@ActionSheet
-        val t = Trigger(T_APP, a = info.component.packageName, b = info.label)
+        // A notification condition keeps its words; a new pick is an app condition.
+        val t = cur.triggers.getOrNull(at)?.copy(a = info.component.packageName, b = info.label) ?: Trigger(T_APP, a = info.component.packageName, b = info.label)
         save(cur.copy(triggers = if (at < cur.triggers.size) cur.triggers.toMutableList().also { it[at] = t } else cur.triggers + t))
         }
     }
@@ -283,13 +299,24 @@ fun RoutineEditor(id: Long, tick: Int, back: () -> Unit) {
             save(cur.copy(steps = if (i >= 0) cur.steps.toMutableList().also { it[i] = s } else cur.steps + s))
         }
         when {
-            a.step == "notify" -> TextAsk(tx(R.string.st_notify), old?.removePrefix("notify:") ?: "", { ask = null }) { put("notify:$it") }
+            a.step == "notify" -> NoteAsk(old?.let { RNote.of(it) } ?: RNote(), { n ->
+                // Made-up values, so the template shows what a real notification would bring.
+                Routines.show(app, cur, n, mapOf("why" to tx(R.string.why_hand), "app" to tx(R.string.note_eg_app), "title" to tx(R.string.note_eg_title), "text" to tx(R.string.note_eg_text)))
+            }, { ask = null }) {
+                put(it.step())
+            }
             a.step == "wait" -> NumberAsk(tx(R.string.st_wait), 1..600, old?.removePrefix("wait:")?.toIntOrNull() ?: 10, ::waitText, { ask = null }) { put("wait:$it") }
             else -> NumberAsk(Routines.stepLabel(ctx, a.step), 0..100, old?.substringAfterLast(':')?.toIntOrNull() ?: 50, { "$it %" }, { ask = null }) {
                 put(a.step + ":" + it)
             }
         }
     }
+}
+
+private fun askKey(s: String) = when {
+    s.startsWith("notify:") -> "notify"
+    s.startsWith("wait:") -> "wait"
+    else -> s.substringBeforeLast(':')
 }
 
 private fun editable(s: String) = s.startsWith("wait:") || s.startsWith("notify:") || s.startsWith("volume:")
@@ -330,6 +357,19 @@ private fun TriggerRow(t: Trigger, set: (Trigger) -> Unit, chooseApp: () -> Unit
             ) { it == t.n }
             T_BATTERY -> Number(tx(R.string.tr_battery), 5..95, { t.n }, { set(t.copy(n = it)) }) { "≤ $it %" }
             T_APP -> Small(tx(R.string.tr_app_change)) { chooseApp() }
+            T_NOTIF -> {
+                Chips(listOf(tx(R.string.tr_any_app) to { set(t.copy(a = "", b = "")) }, t.b.ifEmpty { tx(R.string.tr_pick_app) } to chooseApp)) {
+                    (it == 0) == t.a.isEmpty()
+                }
+                var words by remember { mutableStateOf(t.c) }
+                OutlinedTextField(
+                    words, {
+                        words = it
+                        set(t.copy(c = it))
+                    },
+                    Modifier.fillMaxWidth().padding(12.dp, 4.dp), singleLine = true, label = { Text(tx(R.string.tr_notif_words)) },
+                )
+            }
         }
         if (t.type == T_WIFI) Small(tx(R.string.tr_wifi_now)) {
             val print = HomeDnd.fingerprint()
@@ -366,5 +406,43 @@ private fun TextAsk(title: String, start: String, close: () -> Unit, done: (Stri
         dismissButton = { TextButton(close) { Text(tx(R.string.cancel_word)) } },
         title = { Text(title) },
         text = { OutlinedTextField(v, { v = it }) },
+    )
+}
+
+/** The notification step: how it shows, its title and its text, with a try button. */
+@Composable
+private fun NoteAsk(start: RNote, test: (RNote) -> Unit, close: () -> Unit, done: (RNote) -> Unit) {
+    var style by remember { mutableStateOf(start.style) }
+    var title by remember { mutableStateOf(start.title) }
+    var text by remember { mutableStateOf(start.text) }
+    val note = { RNote(style, title.trim(), text.trim()) }
+    val styles = listOf(N_SOUND, N_SILENT, N_STICKY, N_TOAST)
+    AlertDialog(
+        onDismissRequest = close,
+        confirmButton = { TextButton({ done(note()) }, enabled = text.isNotBlank() || title.isNotBlank()) { Text(tx(R.string.ok)) } },
+        dismissButton = {
+            Row {
+                TextButton({ test(note()) }) { Text(tx(R.string.note_try)) }
+                TextButton(close) { Text(tx(R.string.cancel_word)) }
+            }
+        },
+        title = { Text(tx(R.string.st_notify)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                // All four in sight: they wrap instead of scrolling away.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (k in styles) FilterChip(style == k, { style = k }, { Text(Routines.noteStyle(k)) })
+                }
+                if (style != N_TOAST) OutlinedTextField(
+                    title, { title = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
+                    label = { Text(tx(R.string.note_title)) },
+                )
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().padding(top = 8.dp), minLines = 3, label = { Text(tx(R.string.note_text)) })
+                Text(
+                    (if (style == N_STICKY) tx(R.string.note_sticky_help) + "\n\n" else "") + tx(R.string.note_help),
+                    Modifier.padding(top = 8.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
     )
 }

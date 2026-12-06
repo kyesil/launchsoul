@@ -522,7 +522,7 @@
     <string name="routine_if">Eğer</string>
     <string name="routine_if_none">Koşul yok: yalnızca elle veya bir hareketle çalışır.</string>
     <string name="routine_add_if">+ Koşul ekle</string>
-    <string name="routine_and_note">Koşulların hepsi aynı anda sağlanmalı.</string>
+    <string name="routine_and_note">Koşulların hepsi aynı anda sağlanmalı: rutin, sonuncusu da sağlandığı an başlar; biri bozulunca biter. Saat ve bildirim birer andır: o an diğer koşullar da sağlanıyorsa rutin çalışır.</string>
     <string name="routine_then">O zaman</string>
     <string name="routine_then_none">Henüz eylem yok.</string>
     <string name="routine_add_then">+ Eylem ekle</string>
@@ -560,7 +560,7 @@
     <string name="st_rotate_on">Otomatik döndürme açık</string>
     <string name="st_rotate_off">Otomatik döndürme kapalı</string>
     <string name="st_notify">Bildirim göster</string>
-    <string name="st_notify_x">Bildirim: %1$s</string>
+    <string name="st_notify_x">Bildirim (%1$s): %2$s</string>
     <string name="day_letters">Pt,Sa,Ça,Pe,Cu,Ct,Pz</string>
     <string name="every_day">her gün</string>
     <string name="weekdays">hafta içi</string>
@@ -598,4 +598,26 @@
     <string name="tr_no">Hayır</string>
     <string name="tr_app_change">Uygulamayı seç</string>
     <string name="tr_wifi_now">Şu an bağlı olduğum ağı kullan</string>
+    <string name="why_hand">elle</string>
+    <string name="why_notif_x">%1$s bildirimi</string>
+    <string name="ch_routine_loud">Rutinler: sesli</string>
+    <string name="ch_routine_quiet">Rutinler: sessiz</string>
+    <string name="n_sound">sesli</string>
+    <string name="n_silent">sessiz</string>
+    <string name="n_sticky">kalıcı</string>
+    <string name="n_toast">toast</string>
+    <string name="tr_notif">Bildirim gelince</string>
+    <string name="tr_notif_x">Bildirim (%1$s)</string>
+    <string name="tr_any_app">Her uygulama</string>
+    <string name="tr_pick_app">Uygulama seç</string>
+    <string name="tr_notif_words">İçerdiği kelimeler (isteğe bağlı)</string>
+    <string name="routine_needs_listener">Bildirimleri görmek için bildirim erişimi gerekli</string>
+    <string name="note_title">Başlık</string>
+    <string name="note_text">Metin</string>
+    <string name="note_help">Yerine konanlar: {routine} {why} {time} {date} {battery}; rutini başlatan bildirimden: {app} {title} {text}. **kalın**, _italik_; satır başları korunur.</string>
+    <string name="note_sticky_help">Rutin sürdükçe kalır, bitince kalkar; tek seferlik çalışmada kaydırılana kadar durur.</string>
+    <string name="note_try">Dene</string>
+    <string name="note_eg_app">Örnek uygulama</string>
+    <string name="note_eg_title">Örnek başlık</string>
+    <string name="note_eg_text">Bildirimin örnek metni</string>
 </resources>

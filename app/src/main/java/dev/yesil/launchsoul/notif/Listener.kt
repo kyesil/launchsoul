@@ -85,6 +85,10 @@ class Listener : NotificationListenerService() {
         if (sbn.packageName == packageName) return
         if (app.prefs.historyOn) app.db.execute { safe { record(sbn) } }
         if (app.prefs.rulesOn && !sbn.isOngoing) app.db.execute { safe { applyRules(sbn) } }
+        val n = sbn.notification
+        if (!sbn.isOngoing && n.flags and Notification.FLAG_GROUP_SUMMARY == 0) safe {
+            dev.yesil.launchsoul.auto.Routines.notification(app, sbn.key, sbn.packageName, title(n), text(n))
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification, r: RankingMap?, reason: Int) {
