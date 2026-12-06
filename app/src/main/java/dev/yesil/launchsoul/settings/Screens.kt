@@ -838,10 +838,10 @@ fun BtScreen(tick: Int) {
         for (r in list) Card(r.name) {
             key(r.addr) {
                 Toggle(tx(R.string.on), "", { r.on }, { b -> set(list.map { if (it.addr == r.addr) it.copy(on = b) else it }) })
-                Choice(tx(R.string.bt_on_connect), dev.yesil.launchsoul.auto.Bluetooth.actionNames, { r.connect }) { a ->
+                ActionPick(tx(R.string.bt_on_connect), dev.yesil.launchsoul.auto.Bluetooth.actionNames, { r.connect }) { a ->
                     set(list.map { if (it.addr == r.addr) it.copy(connect = a) else it })
                 }
-                Choice(tx(R.string.bt_on_disconnect), dev.yesil.launchsoul.auto.Bluetooth.actionNames, { r.disconnect }) { a ->
+                ActionPick(tx(R.string.bt_on_disconnect), dev.yesil.launchsoul.auto.Bluetooth.actionNames, { r.disconnect }) { a ->
                     set(list.map { if (it.addr == r.addr) it.copy(disconnect = a) else it })
                 }
                 Small(tx(R.string.delete)) { set(list.filter { it.addr != r.addr }) }

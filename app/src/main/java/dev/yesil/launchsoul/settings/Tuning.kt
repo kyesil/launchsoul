@@ -26,7 +26,6 @@ private val tunes = listOf(
     Tune(Prefs::tEditPoll, 500, 200..3000, "ms", R.string.tune_tEditPoll, R.string.tune_tEditPoll_sub),
     Tune(Prefs::tTop, 44, 0..150, "dp", R.string.tune_tTop, R.string.tune_tTop_sub),
     Tune(Prefs::tBottom, 32, 0..120, "dp", R.string.tune_tBottom, R.string.tune_tBottom_sub),
-    Tune(Prefs::tEdgeSwipe, 48, 16..150, "dp", R.string.tune_tEdgeSwipe, R.string.tune_tEdgeSwipe_sub),
 )
 
 /** The timings and distances the gestures use; for fine tuning on a phone that behaves differently. */

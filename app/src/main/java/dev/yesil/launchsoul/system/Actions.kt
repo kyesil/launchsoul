@@ -31,14 +31,25 @@ object Actions {
     fun label(ctx: Context, action: String): String = Prefs.actionNames[action]
         ?: action.takeIf { it.startsWith(Prefs.ACT_APP) }?.let { ctx.app.apps[it.removePrefix(Prefs.ACT_APP)]?.label }
         ?: action.takeIf { it.startsWith(Prefs.ACT_ACTIVITY) }?.let { tx(R.string.an_activity_x, it.removePrefix(Prefs.ACT_ACTIVITY).substringAfterLast('.')) }
+        ?: action.takeIf { it.startsWith(Prefs.ACT_PERSON) }?.let { personLabel(it) }
         ?: action
 
-    /** [slot] is the setting the action came from, such as "edgeTopUp"; its toast switch is read from it. */
+    /** "Name · Call" for a contact action. */
+    fun personLabel(action: String): String {
+        val kind = action.removePrefix(Prefs.ACT_PERSON).substringBefore(':')
+        return tx(R.string.person_x, action.substringAfter('|'), tx(when (kind) {
+            "call" -> R.string.person_call
+            "wa" -> R.string.person_wa
+            else -> R.string.person_view
+        }))
+    }
+
+    /** [slot] is the setting the action came from, such as "edgeTopLeftUp"; its toast switch is read from it. */
     fun run(ctx: Context, action: String, slot: String? = null) {
         DebugLog.log("action", action.substringBefore(':'))
         val say = says(ctx, slot)
-        // The torch and the sound say their new state themselves.
-        if (say && action != Prefs.ACT_NONE && action != Prefs.ACT_TORCH && action != Prefs.ACT_SILENT) toast(ctx, label(ctx, action))
+        // The torch and the sound say their new state themselves, the recording counts down instead.
+        if (say && action !in QUIET) toast(ctx, label(ctx, action))
         when {
             action == Prefs.ACT_NONE -> {}
             action == Prefs.ACT_NOTIFICATIONS -> panel(ctx, quick = false)
@@ -57,8 +68,59 @@ object Actions {
             action == Prefs.ACT_SCREENSHOT -> ctx.app.main.postDelayed({
                 global(ctx, AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT, tx(R.string.act_screenshot))
             }, 250)
+            action == Prefs.ACT_CLIPSHOT -> ctx.app.main.postDelayed({ clipShot(ctx, say) }, 250)
             action.startsWith(Prefs.ACT_ACTIVITY) -> activity(ctx, action.removePrefix(Prefs.ACT_ACTIVITY))
+            action.startsWith(Prefs.ACT_PERSON) -> action.removePrefix(Prefs.ACT_PERSON).let {
+                dev.yesil.launchsoul.search.runPerson(ctx, it.substringBefore(':'), it.substringAfter(':').substringBefore('|'))
+            }
+            action == Prefs.ACT_RECORD -> Recorder.toggle(ctx, 0, say, audio = false)
+            action == Prefs.ACT_RECORD_LATER -> Recorder.toggle(ctx, 3, say, audio = false)
+            action == Prefs.ACT_AUDIO -> Recorder.toggle(ctx, 0, say, audio = true)
+            action == Prefs.ACT_AUDIO_LATER -> Recorder.toggle(ctx, 3, say, audio = true)
         }
+    }
+
+    private val QUIET = setOf(Prefs.ACT_NONE, Prefs.ACT_TORCH, Prefs.ACT_SILENT, Prefs.ACT_RECORD, Prefs.ACT_RECORD_LATER, Prefs.ACT_AUDIO, Prefs.ACT_AUDIO_LATER, Prefs.ACT_CLIPSHOT)
+
+    /**
+     * A screenshot that only goes to the clipboard, as a PNG in the app's cache: no file in the gallery.
+     * Only the last one is kept. Needs the accessibility service and Android 11.
+     */
+    private fun clipShot(ctx: Context, say: Boolean) {
+        val s = SoulAccessibility.instance
+        if (s == null || android.os.Build.VERSION.SDK_INT < 30) {
+            toast(ctx, tx(R.string.x_needs_a11y, tx(R.string.act_clipshot)))
+            return
+        }
+        s.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, ctx.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+            override fun onSuccess(shot: AccessibilityService.ScreenshotResult) {
+                val hw = android.graphics.Bitmap.wrapHardwareBuffer(shot.hardwareBuffer, shot.colorSpace)
+                shot.hardwareBuffer.close()
+                if (hw == null) return onFailure(0)
+                ctx.app.io.execute {
+                    val ok = runCatching {
+                        val bmp = hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                        val dir = java.io.File(ctx.cacheDir, "clip").apply { mkdirs() }
+                        dir.listFiles()?.forEach { it.delete() }
+                        // A new name each time, so an app that still holds the last one does not get the new picture.
+                        val f = java.io.File(dir, "screenshot_${System.currentTimeMillis()}.png")
+                        f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+                        ctx.app.main.post {
+                            ctx.getSystemService(android.content.ClipboardManager::class.java)
+                                .setPrimaryClip(android.content.ClipData.newUri(ctx.contentResolver, tx(R.string.act_clipshot), uri))
+                            if (say) toast(ctx, tx(R.string.clipshot_done))
+                        }
+                    }.isSuccess
+                    if (!ok) toast(ctx, tx(R.string.clipshot_failed))
+                }
+            }
+
+            override fun onFailure(errorCode: Int) {
+                DebugLog.log("clipshot", "failed $errorCode")
+                toast(ctx, tx(R.string.clipshot_failed))
+            }
+        })
     }
 
     /** Is the torch on? Kept from the system's callback, which also hears other apps and the quick settings tile. */

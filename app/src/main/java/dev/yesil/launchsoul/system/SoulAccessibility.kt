@@ -23,6 +23,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.yesil.launchsoul.app
+import dev.yesil.launchsoul.data.Prefs
 import dev.yesil.launchsoul.core.looksLikeDrawer
 import dev.yesil.launchsoul.core.looksLikeRecents
 import kotlin.math.abs
@@ -374,7 +375,9 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
             val (y0, y1) = y[n]
             if (y1 - y0 < min) continue
             for (left in listOf(true, false)) {
-                if (left && !p.edgeLeft || !left && !p.edgeRight) continue
+                // A side whose two gestures do nothing has no handle there.
+                val side = "edge" + (if (part.upper) "Top" else "Bot") + if (left) "Left" else "Right"
+                if (p.edgeAct(side + "Up") == Prefs.ACT_NONE && p.edgeAct(side + "Down") == Prefs.ACT_NONE) continue
                 val lp = WindowManager.LayoutParams(
                     (p.edgeWidth * d).toInt(), y1 - y0,
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -403,6 +406,38 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
     private val previewEnd = Runnable {
         over.clear()
         for (h in handles) h.invalidate()
+    }
+
+    private var dot: View? = null
+    private val dotTick = object : Runnable {
+        var odd = false
+        override fun run() {
+            val v = dot ?: return
+            odd = !odd
+            v.setBackgroundColor(if (odd) 0x03000000 else 0x02000000)
+            app.main.postDelayed(this, 100)
+        }
+    }
+
+    /**
+     * While a screen recording runs: a dot no one can see that changes ten times a second. A still screen sends no frames,
+     * and the phone's encoder then shortens the pauses; with the dot the video keeps the real time.
+     */
+    fun frames(on: Boolean) {
+        app.main.removeCallbacks(dotTick)
+        dot?.let { runCatching { wm.removeView(it) } }
+        dot = null
+        if (!on) return
+        val v = View(this).apply { setBackgroundColor(0x02000000) }
+        val lp = WindowManager.LayoutParams(
+            2, 2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT,
+        )
+        lp.gravity = Gravity.TOP or Gravity.LEFT
+        if (runCatching { wm.addView(v, lp) }.isSuccess) {
+            dot = v
+            app.main.post(dotTick)
+        }
     }
 
     fun preview(upper: Boolean, from: Int, to: Int) {
@@ -438,6 +473,17 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
             c.drawRoundRect(x, 0f, x + w, height.toFloat(), w, w, paint)
         }
 
+        /** With the arc on: -1 or 1 once the finger went far enough up or down; [ax] is where it was then. */
+        private var armed = 0
+        private var ax = 0f
+
+        private fun fire(down: Boolean) {
+            done = true
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            val slot = "edge" + (if (upper) "Top" else "Bot") + (if (left) "Left" else "Right") + if (down) "Down" else "Up"
+            Actions.run(this@SoulAccessibility, app.prefs.edgeAct(slot), slot)
+        }
+
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
@@ -447,22 +493,22 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
                     sx = e.rawX
                     sy = e.rawY
                     done = false
+                    armed = 0
                 }
                 MotionEvent.ACTION_MOVE -> if (!done) {
                     val dx = e.rawX - sx
                     val dy = e.rawY - sy
-                    if (abs(dy) >= app.prefs.tEdgeSwipe * d && abs(dy) > 1.5f * abs(dx)) {
-                        done = true
-                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        val p = app.prefs
-                        val slot = if (upper) (if (dy > 0) "edgeTopDown" else "edgeTopUp") else if (dy > 0) "edgeBotDown" else "edgeBotUp"
-                        val act = when (slot) {
-                            "edgeTopDown" -> p.edgeTopDown
-                            "edgeTopUp" -> p.edgeTopUp
-                            "edgeBotDown" -> p.edgeBotDown
-                            else -> p.edgeBotUp
-                        }
-                        Actions.run(this@SoulAccessibility, act, slot)
+                    val p = app.prefs
+                    if (armed != 0) {
+                        // With the arc, the swipe counts only once the finger curves into the screen after it.
+                        val inward = if (left) e.rawX - ax else ax - e.rawX
+                        if (inward >= ARC_IN * d) fire(armed > 0)
+                    } else if (abs(dy) >= p.tEdgeSwipe * d && abs(dy) > 1.5f * abs(dx)) {
+                        if (p.edgeArc) {
+                            armed = if (dy > 0) 1 else -1
+                            ax = e.rawX
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        } else fire(dy > 0)
                     } else if (abs(dx) >= 32 * d && abs(dx) > abs(dy) && (dx > 0) == left) {
                         // The handle covers the system's back area, so it gives "back" itself.
                         done = true
@@ -476,6 +522,8 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
     }
 
     companion object {
+        /** How far, in dp, the arc goes into the screen. */
+        private const val ARC_IN = 28
         private val CLIP_CLOSE = listOf(
             "com.android.systemui:id/btn_close_behind_actions", "com.android.systemui:id/dismiss_button", "com.android.systemui:id/clipboard_dismiss",
         )

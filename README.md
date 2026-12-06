@@ -13,8 +13,8 @@ The app has no internet permission. The interface follows the phone's language: 
 - Swipe down on the left for notifications, on the right for quick settings, swipe up for search. Every action can be changed.
 - The areas are adjustable: strips at the sides and a bottom area up to the middle of the screen.
 - Double tap on an empty place of the bottom area locks the screen.
-- Edge handles that also work inside other apps: an upper and a lower part, each with its own place and actions. With the keyboard open they move up above it, or shrink in proportion when they do not fit.
-- Gesture actions: notifications, quick settings, search, the phone's own search, Google, keypad, lock, recent apps, torch, camera, sound on / silent, screenshot, any app, or any activity typed as package/class.
+- Edge handles that also work inside other apps: an upper and a lower part on both sides, four handles each with its own actions; a handle set to None on both is off. With the keyboard open they move up above it, or shrink in proportion when they do not fit.
+- Gesture actions: notifications, quick settings, search, the phone's own search, Google, keypad, lock, recent apps, torch, camera, sound on / silent, screenshot, screenshot to the clipboard only, screen or sound recording (at once or in 3 seconds; the same gesture again stops it, or cancels it during the countdown), any app, a contact (its page, a call or a WhatsApp message), or any activity typed as package/class. The picker has tabs for actions, apps and contacts, each with its own search.
 - Bluetooth trigger: something happens when a paired device connects or disconnects (open an app, play or pause media, search, lock).
 
 ### Search
@@ -55,6 +55,8 @@ All optional; each one only turns on its own feature.
 | Location (always) | Only to read the name of the Wi-Fi network; not needed when the network is saved without a name |
 | Usage access | Recently and most used apps |
 | Alarms, notifications | Reminders, sleep timer |
+| Screen recording (asked by Android each time) | The screen recording action; the video is saved to Movies/Screen recordings |
+| Microphone | The sound recording action; saved to Recordings |
 | Write secure settings (ADB only) | Turning the accessibility service back on after the phone ended the app: `adb shell pm grant dev.yesil.launchsoul android.permission.WRITE_SECURE_SETTINGS` |
 
 ### Privacy
@@ -68,6 +70,7 @@ All optional; each one only turns on its own feature.
 - Android does not let a touch move from one window to another. Inside an area a page does not follow the finger, and to drag an icon you long press, let go at the vibration, then long press again.
 - Two calls are not part of the public SDK: `StatusBarManager.expandNotificationsPanel` and `expandSettingsPanel`. If they fail, accessibility is used instead.
 - Honor phones need "manage manually" for the app in the battery settings. When Honor ends the app, Android leaves its accessibility service stopped; the settings show this and turn it back on with one tap, or by themselves with the ADB permission above.
+- The screen recording has no sound. Android asks before every recording; choose "Entire screen" there to record more than one app.
 - The timings and distances of the gestures can be changed under Home screen gestures → Timing and position.
 
 ## Build

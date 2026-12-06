@@ -177,53 +177,19 @@ fun Number(title: String, range: IntRange, get: () -> Int, set: (Int) -> Unit, s
 
 @Composable
 fun Choice(title: String, names: Map<String, String>, get: () -> String, set: (String) -> Unit) {
-    val app = LocalContext.current.app
     var v by remember { mutableStateOf(get()) }
     var open by remember { mutableStateOf(false) }
-    var apps by remember { mutableStateOf(false) }
-    var typing by remember { mutableStateOf(false) }
-    val label = names[v] ?: v.takeIf { it.startsWith(Prefs.ACT_APP) }
-        ?.let { app.apps[it.removePrefix(Prefs.ACT_APP)]?.label }
-        ?: v.takeIf { it.startsWith(Prefs.ACT_ACTIVITY) }?.let { tx(R.string.an_activity_x, it.removePrefix(Prefs.ACT_ACTIVITY).substringAfterLast('.')) } ?: v
+    val label = names[v] ?: v
     val pick = { s: String ->
         set(s)
         v = s
         open = false
-        apps = false
-        typing = false
-    }
-    if (typing) {
-        var text by remember { mutableStateOf(v.removePrefix(Prefs.ACT_ACTIVITY).takeIf { v.startsWith(Prefs.ACT_ACTIVITY) } ?: "") }
-        val cn = android.content.ComponentName.unflattenFromString(text.trim())
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { typing = false },
-            confirmButton = { TextButton({ if (cn != null) pick(Prefs.ACT_ACTIVITY + cn.flattenToShortString()) }, enabled = cn != null) { Text(tx(R.string.ok)) } },
-            dismissButton = { TextButton({ typing = false }) { Text(tx(R.string.cancel_word)) } },
-            title = { Text(tx(R.string.an_activity)) },
-            text = {
-                Column {
-                    androidx.compose.material3.OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("com.android.settings/.Settings") })
-                    Text(tx(R.string.an_activity_note), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-                }
-            },
-        )
     }
     Line(title, label, {
         Box {
             Text("▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
             DropdownMenu(open, { open = false }) {
                 for ((k, n) in names) DropdownMenuItem({ Text(n) }, { pick(k) })
-                if (Prefs.ACT_NONE in names) DropdownMenuItem({ Text(tx(R.string.an_app)) }, {
-                    open = false
-                    apps = true
-                })
-                if (Prefs.ACT_NONE in names) DropdownMenuItem({ Text(tx(R.string.an_activity)) }, {
-                    open = false
-                    typing = true
-                })
-            }
-            DropdownMenu(apps, { apps = false }) {
-                for (a in app.apps.visible()) DropdownMenuItem({ Text(a.label) }, { pick(Prefs.ACT_APP + a.key) })
             }
         }
     }) { open = true }
@@ -270,10 +236,10 @@ private fun GestureScreen(tick: Int, go: (String) -> Unit) {
             if (on && !access) Line(tx(R.string.a11y_off_x), tx(R.string.tap_to_turn_on_needed)) { openAccess() }
         }
         Card(tx(R.string.gestures)) {
-            Choice(tx(R.string.down_left), Prefs.actionNames, { p.gestureDownLeft }, { p.gestureDownLeft = it })
-            Choice(tx(R.string.down_right), Prefs.actionNames, { p.gestureDownRight }, { p.gestureDownRight = it })
-            Choice(tx(R.string.up), Prefs.actionNames, { p.gestureUp }, { p.gestureUp = it })
-            Choice(tx(R.string.double_bottom), Prefs.actionNames, { p.gestureDoubleTap }, { p.gestureDoubleTap = it })
+            ActionPick(tx(R.string.down_left), Prefs.actionNames, { p.gestureDownLeft }) { p.gestureDownLeft = it }
+            ActionPick(tx(R.string.down_right), Prefs.actionNames, { p.gestureDownRight }) { p.gestureDownRight = it }
+            ActionPick(tx(R.string.up), Prefs.actionNames, { p.gestureUp }) { p.gestureUp = it }
+            ActionPick(tx(R.string.double_bottom), Prefs.actionNames, { p.gestureDoubleTap }) { p.gestureDoubleTap = it }
         }
         Card(tx(R.string.areas)) {
             Number(tx(R.string.side_width), 0..200, { p.zoneSide }, { p.zoneSide = it }) { if (it == 0) tx(R.string.off) else "$it dp" }
@@ -304,8 +270,6 @@ private fun EdgeScreen(tick: Int, go: (String) -> Unit) {
         if (!on) Card { Line(tx(R.string.a11y_service_off), tx(R.string.edge_needs_a11y)) { go("permissions") } }
         Card {
             Toggle(tx(R.string.on), tx(R.string.edge_on_sub), { p.edgeEnabled }, { p.edgeEnabled = it })
-            Toggle(tx(R.string.left_edge), "", { p.edgeLeft }, { p.edgeLeft = it })
-            Toggle(tx(R.string.right_edge), "", { p.edgeRight }, { p.edgeRight = it })
         }
         Card(tx(R.string.edge_upper)) {
             Toggle(tx(R.string.on), "", { p.edgeTopOn }, { p.edgeTopOn = it })
@@ -317,8 +281,7 @@ private fun EdgeScreen(tick: Int, go: (String) -> Unit) {
                 p.edgeTopFrom = top.start.toInt()
                 p.edgeTopTo = top.endInclusive.toInt()
             }
-            Act(tx(R.string.edge_up), "edgeTopUp", { p.edgeTopUp }, { p.edgeTopUp = it })
-            Act(tx(R.string.edge_down), "edgeTopDown", { p.edgeTopDown }, { p.edgeTopDown = it })
+            EdgeActs(p, "Top")
         }
         Card(tx(R.string.edge_lower)) {
             Toggle(tx(R.string.on), "", { p.edgeBotOn }, { p.edgeBotOn = it })
@@ -331,24 +294,33 @@ private fun EdgeScreen(tick: Int, go: (String) -> Unit) {
                 p.edgeBotFrom = bot.start.toInt()
                 p.edgeBotTo = bot.endInclusive.toInt()
             }
-            Act(tx(R.string.edge_up), "edgeBotUp", { p.edgeBotUp }, { p.edgeBotUp = it })
-            Act(tx(R.string.edge_down), "edgeBotDown", { p.edgeBotDown }, { p.edgeBotDown = it })
+            EdgeActs(p, "Bot")
         }
         Card(tx(R.string.handle)) {
             Toggle(tx(R.string.show_line), "", { p.edgeVisible }, { p.edgeVisible = it })
             Number(tx(R.string.width), 8..60, { p.edgeWidth }, { p.edgeWidth = it }) { "$it dp" }
+            Number(tx(R.string.tune_tEdgeSwipe), 16..150, { p.tEdgeSwipe }, { p.tEdgeSwipe = it }) { "$it dp" }
+            Toggle(tx(R.string.edge_arc), tx(R.string.edge_arc_sub), { p.edgeArc }, { p.edgeArc = it })
         }
         Note(tx(R.string.edge_note))
     }
 }
 
-/** An edge action, with a switch below it for the toast that says what was done; off by default. */
+/** The four gestures of a part: up and down on the left and on the right side. */
 @Composable
-fun Act(title: String, slot: String, get: () -> String, set: (String) -> Unit) {
-    val sp = LocalContext.current.app.prefs.sp
-    Choice(title, Prefs.actionNames, get, set)
-    Toggle(tx(R.string.say_it), tx(R.string.say_it_sub), { sp.getBoolean(slot + "Toast", false) }, { sp.edit().putBoolean(slot + "Toast", it).apply() })
+private fun EdgeActs(p: Prefs, part: String) {
+    for ((slot, title) in listOf(
+        "LeftUp" to R.string.left_up, "LeftDown" to R.string.left_down,
+        "RightUp" to R.string.right_up, "RightDown" to R.string.right_down,
+    )) {
+        val key = "edge$part$slot"
+        Act(tx(title), key, { p.edgeAct(key) }, { p.setEdgeAct(key, it) })
+    }
 }
+
+/** An edge action; its sheet also has the switch for the toast that says what was done, off by default. */
+@Composable
+fun Act(title: String, slot: String, get: () -> String, set: (String) -> Unit) = ActionPick(title, Prefs.actionNames, get, slot, set)
 
 /** A range with two points: where a part of the edge begins and ends, in % from the top. */
 @Composable

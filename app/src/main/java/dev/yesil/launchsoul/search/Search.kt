@@ -373,9 +373,9 @@ private fun whatsappCall(ctx: Context, p: Person): Boolean = runCatching {
     true
 }.getOrDefault(false)
 
-/** WhatsApp unless the settings say SMS or WhatsApp is not there. */
-private fun message(ctx: Context, p: Person) {
-    if (ctx.app.prefs.searchMessage == "whatsapp") {
+/** WhatsApp unless the settings say SMS ([wa] false) or WhatsApp is not there. */
+private fun message(ctx: Context, p: Person, wa: Boolean = ctx.app.prefs.searchMessage == "whatsapp") {
+    if (wa) {
         val u = Uri.parse("https://wa.me/" + international(ctx, p.number).filter { it.isDigit() })
         for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
             val i = Intent(Intent.ACTION_VIEW, u).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -383,6 +383,51 @@ private fun message(ctx: Context, p: Person) {
         }
     }
     Actions.start(ctx, Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", p.number, null)))
+}
+
+/** The contacts for the action picker: all of them, by name, or those matching [q]. */
+fun pickPeople(ctx: Context, q: String): List<Person> {
+    if (!hasPermission(ctx, Manifest.permission.READ_CONTACTS)) return emptyList()
+    if (q.isNotBlank()) return contacts(ctx, q)
+    return runCatching {
+        ctx.contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.CONTACT_ID, ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
+                ContactsContract.CommonDataKinds.Phone.PHOTO_URI, ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY,
+            ),
+            null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " COLLATE LOCALIZED ASC",
+        )?.use { c ->
+            val out = LinkedHashMap<Long, Person>()
+            while (c.moveToNext() && out.size < 1000) {
+                val number = c.getString(1) ?: continue
+                val id = c.getLong(2)
+                if (id !in out || c.getInt(5) != 0) out[id] = Person(id, c.getString(3) ?: continue, c.getString(0) ?: number, number, c.getString(4))
+            }
+            out.values.toList()
+        }.orEmpty()
+    }.getOrDefault(emptyList())
+}
+
+/**
+ * A gesture bound to a contact: [kind] is "view" (the contact's page), "call" or "wa" (a WhatsApp message).
+ * The call goes out at once with the phone permission, otherwise the dialer opens with the number.
+ */
+fun runPerson(ctx: Context, kind: String, lookup: String) {
+    val p = person(ctx, lookup = lookup)
+    if (p == null) {
+        Actions.toast(ctx, tx(R.string.contact_not_found))
+        return
+    }
+    when (kind) {
+        "call" -> Actions.start(
+            ctx,
+            Intent(if (hasPermission(ctx, Manifest.permission.CALL_PHONE)) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.fromParts("tel", p.number, null)),
+        )
+        "wa" -> message(ctx, p, wa = true)
+        else -> openPerson(ctx, p)
+    }
 }
 
 /** WhatsApp wants the country code. */
@@ -402,7 +447,7 @@ private fun marked(s: String, ranges: List<IntRange>) = androidx.compose.ui.text
 }
 
 @Composable
-private fun Face(p: Person) {
+fun Face(p: Person, size: androidx.compose.ui.unit.Dp = 46.dp) {
     val ctx = LocalContext.current
     val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.photo) {
         value = p.photo?.let { u ->
@@ -418,7 +463,7 @@ private fun Face(p: Person) {
             }
         }
     }
-    Box(Modifier.size(46.dp).clip(RoundedCornerShape(23.dp)).background(Color(0xFF3A4A66)), Alignment.Center) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(size / 2)).background(Color(0xFF3A4A66)), Alignment.Center) {
         val b = bmp
         if (b != null) androidx.compose.foundation.Image(
             b, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop,

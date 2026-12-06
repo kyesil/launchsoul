@@ -1,6 +1,7 @@
 package dev.yesil.launchsoul.settings
 
 import android.content.Intent
+import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -38,8 +39,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,7 +73,7 @@ private val groups = listOf(
     Dest(Icons.Outlined.TouchApp, R.string.home_gestures, R.string.home_gestures_sub, "gestures",
         listOf(R.string.home_swipes, R.string.down_left, R.string.down_right, R.string.double_bottom, R.string.areas, R.string.panel_path)),
     Dest(Icons.Outlined.SwipeVertical, R.string.edge_gestures, R.string.edge_sub, "edge",
-        listOf(R.string.left_edge, R.string.right_edge, R.string.handle, R.string.edge_down, R.string.edge_up, R.string.edge_upper, R.string.edge_lower)),
+        listOf(R.string.left_up, R.string.right_up, R.string.handle, R.string.edge_arc, R.string.tune_tEdgeSwipe, R.string.edge_upper, R.string.edge_lower)),
     Dest(Icons.Outlined.Search, R.string.act_search, R.string.search_group_sub, "search",
         listOf(R.string.before_typing_title, R.string.most_used, R.string.recently_used, R.string.recent_searches, R.string.recent_people,
             R.string.call_button, R.string.message_button, R.string.phone_settings, R.string.web_buttons)),
@@ -80,7 +83,7 @@ private val groups = listOf(
     Dest(Icons.Outlined.Lock, R.string.permissions, R.string.permissions_sub, "permissions",
         listOf(R.string.accessibility, R.string.notification_access, R.string.dnd_access, R.string.alarms_reminders, R.string.no_battery_limit)),
     Dest(Icons.Outlined.Info, R.string.about_group, R.string.about_group_sub, "about",
-        listOf(R.string.share_log, R.string.keep_log, R.string.about_source, R.string.about_license, R.string.about_support)),
+        listOf(R.string.keep_log, R.string.share_word, R.string.clear_word, R.string.about_source, R.string.about_license, R.string.about_support)),
 )
 
 /** Pages found inside the groups. */
@@ -174,14 +177,20 @@ private fun Link(label: String, text: String, url: String) {
 fun AboutScreen() {
     val ctx = LocalContext.current
     Page(tx(R.string.about_group)) {
-        Card(tx(R.string.reporting)) {
-            Line(tx(R.string.share_log), tx(R.string.share_log_sub), { Icon(Icons.Outlined.BugReport, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }) {
-                DebugLog.share(ctx)
-            }
-            Toggle(tx(R.string.keep_log), tx(R.string.keep_log_sub), { ctx.app.prefs.debugLog }, { ctx.app.prefs.debugLog = it })
-            Line(tx(R.string.clear_log)) {
-                DebugLog.clear()
-                Actions.toast(ctx, tx(R.string.cleared))
+        // As in Better Call Soul: one switch, then the size with Clear and Share.
+        Card {
+            var size by remember { mutableLongStateOf(DebugLog.size()) }
+            Toggle(tx(R.string.keep_log), tx(R.string.keep_log_sub), { ctx.app.prefs.debugLog }, {
+                ctx.app.prefs.debugLog = it
+                size = DebugLog.size()
+            })
+            Row(Modifier.fillMaxWidth().padding(18.dp, 0.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tx(R.string.log_size, Formatter.formatShortFileSize(ctx, size)), Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton({
+                    DebugLog.clear()
+                    size = 0
+                }) { Text(tx(R.string.clear_word)) }
+                TextButton({ DebugLog.share(ctx) }) { Text(tx(R.string.share_word)) }
             }
         }
         Card(tx(R.string.about_title)) {
@@ -193,14 +202,12 @@ fun AboutScreen() {
                 Link(tx(R.string.about_developer), "yesil.dev", "https://yesil.dev")
                 Link(tx(R.string.about_source), "github.com/kyesil/launchsoul", SOURCE)
                 Link(tx(R.string.about_license), "GPL-3.0", "$SOURCE/blob/main/LICENSE")
-                Text(tx(R.string.about_open_source), Modifier.padding(18.dp, 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(tx(R.string.about_support_body), Modifier.padding(18.dp, 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton({ Actions.start(ctx, Intent(Intent.ACTION_VIEW, DONATE.toUri())) }, Modifier.padding(18.dp, 4.dp)) {
                     Icon(Icons.Outlined.FavoriteBorder, null, Modifier.size(18.dp), tint = Color(0xFFE5484D))
                     Spacer(Modifier.width(8.dp))
                     Text(tx(R.string.about_support))
                 }
-                Text(tx(R.string.about_feedback), Modifier.padding(18.dp, 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Link("GitHub", tx(R.string.about_issue), "$SOURCE/issues/new")
                 Text(tx(R.string.about_coauthor, "Claude Opus 5.5"), Modifier.padding(18.dp, 4.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(tx(R.string.about_private), Modifier.padding(18.dp, 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

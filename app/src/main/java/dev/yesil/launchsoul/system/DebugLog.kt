@@ -57,6 +57,9 @@ object DebugLog {
         }
     }
 
+    /** Bytes on the phone, the older half included. */
+    fun size(): Long = if (::app.isInitialized) file.length() + old.length() else 0L
+
     fun clear() = exec.execute {
         file.delete()
         old.delete()

@@ -40,7 +40,32 @@ class Prefs(ctx: Context) {
                 remove("edgeDown")
             }
         }
+        // Before 0.6.1 both sides shared the actions of a part and each side had its own switch; a side that was off gets "nothing".
+        if (!sp.contains("edgeSides")) sp.edit {
+            for (part in listOf("Top", "Bot")) for (dir in listOf("Up", "Down")) {
+                val old = sp.getString("edge$part$dir", null) ?: edgeDefault(part, dir)
+                val toast = sp.getBoolean("edge$part${dir}Toast", false)
+                for (side in listOf("Left", "Right")) {
+                    putString("edge$part$side$dir", if (sp.getBoolean("edge$side", true)) old else ACT_NONE)
+                    if (toast) putBoolean("edge$part$side${dir}Toast", true)
+                }
+                remove("edge$part$dir")
+                remove("edge$part${dir}Toast")
+            }
+            remove("edgeLeft")
+            remove("edgeRight")
+            putBoolean("edgeSides", true)
+        }
     }
+
+    /** The action of an edge gesture: [slot] is "edge" + Top/Bot + Left/Right + Up/Down. */
+    fun edgeAct(slot: String): String = sp.getString(slot, null)
+        ?: edgeDefault(slot.substring(4, 7), slot.takeLast(if (slot.endsWith("Up")) 2 else 4))
+
+    fun setEdgeAct(slot: String, act: String) = sp.edit { putString(slot, act) }
+
+    private fun edgeDefault(part: String, dir: String) =
+        if (part == "Top") (if (dir == "Up") ACT_TORCH else ACT_SILENT) else if (dir == "Up") ACT_SEARCH else ACT_LOCK
 
     // Search icons
     /** Superellipse exponent ×10: 20 circle, 35 rounder, 50 iOS-like, 80 nearly square. */
@@ -57,22 +82,20 @@ class Prefs(ctx: Context) {
 
     // Edge handles
     var edgeEnabled by bool(false)
-    var edgeLeft by bool(true)
-    var edgeRight by bool(true)
     var edgeWidth by int(14)
     var edgeVisible by bool(true)
+    /** A swipe up or down counts only when it then curves into the screen. */
+    var edgeArc by bool(false)
 
-    // The edge has two parts, upper and lower; from and to are % of the height between the status bar and the bottom gesture area.
+    // The edge has two parts, upper and lower, on both sides; each of the four handles has its own actions, see edgeAct.
+    // A handle whose two actions are both "nothing" is not there, so the system's back gesture works at that place.
+    // Of the parts, from and to are % of the height between the status bar and the bottom gesture area.
     var edgeTopOn by bool(true)
     var edgeTopFrom by int(7)
     var edgeTopTo by int(40)
-    var edgeTopUp by str(ACT_TORCH)
-    var edgeTopDown by str(ACT_SILENT)
     var edgeBotOn by bool(true)
     var edgeBotFrom by int(44)
     var edgeBotTo by int(100)
-    var edgeBotUp by str(ACT_SEARCH)
-    var edgeBotDown by str(ACT_LOCK)
     /** The lower part works in landscape too, for example while watching a video lying down. */
     var edgeBotLandscape by bool(true)
 
@@ -198,6 +221,14 @@ class Prefs(ctx: Context) {
         const val ACT_CAMERA = "camera"
         const val ACT_SILENT = "silent"
         const val ACT_SCREENSHOT = "screenshot"
+        const val ACT_CLIPSHOT = "clipshot"
+        const val ACT_RECORD = "record"
+        const val ACT_RECORD_LATER = "record3"
+        const val ACT_AUDIO = "audio"
+        const val ACT_AUDIO_LATER = "audio3"
+
+        /** Followed by kind ("view", "call" or "wa"), ":", the contact's lookup key, "|" and its name for the settings. */
+        const val ACT_PERSON = "person:"
 
         /** Followed by an activity as "package/class", typed by the user. */
         const val ACT_ACTIVITY = "activity:"
@@ -216,6 +247,11 @@ class Prefs(ctx: Context) {
             ACT_CAMERA to tx(R.string.act_camera),
             ACT_SILENT to tx(R.string.act_silent),
             ACT_SCREENSHOT to tx(R.string.act_screenshot),
+            ACT_CLIPSHOT to tx(R.string.act_clipshot),
+            ACT_RECORD to tx(R.string.act_record),
+            ACT_RECORD_LATER to tx(R.string.act_record_later),
+            ACT_AUDIO to tx(R.string.act_audio),
+            ACT_AUDIO_LATER to tx(R.string.act_audio_later),
         )
     }
 }
