@@ -1,5 +1,6 @@
 package dev.yesil.launchsoul.system
 
+import dev.yesil.launchsoul.auto.Routines
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
@@ -177,6 +178,8 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
             app.main.removeCallbacks(clipboard)
             app.main.postDelayed(clipboard, 40)
         }
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) e.packageName?.toString()
+            ?.takeIf { it != "com.android.systemui" && it.isNotEmpty() }?.let { Routines.window(app, it) }
         if (!app.prefs.zoneOn && !app.prefs.edgeEnabled) return
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = e.packageName?.toString() ?: ""
@@ -281,6 +284,9 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
     }
 
     /** The events and the window list are requested only while they are needed. */
+    /** The routines changed: an app in front may matter now, or no longer. */
+    fun relisten() = app.main.post { listen() }
+
     private fun listen() {
         launchers = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
             .map { it.activityInfo.packageName }.filter { it != packageName && it != "com.android.settings" }.toSet()
@@ -289,7 +295,8 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
         others.clear()
         val info = serviceInfo ?: return
         val on = app.prefs.zoneOn || app.prefs.edgeEnabled
-        info.eventTypes = if (on) AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED else 0
+        info.eventTypes = if (on) AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        else if (Routines.wantsWindows(app)) AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED else 0
         // Finder needs the view ids.
         info.flags = info.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
         val f = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS

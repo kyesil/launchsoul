@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AutoMode
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -79,6 +80,7 @@ private val groups = listOf(
             R.string.call_button, R.string.message_button, R.string.phone_settings, R.string.web_buttons)),
     Dest(Icons.Outlined.Notifications, R.string.notifications_group, R.string.notifications_group_sub, "notifs",
         listOf(R.string.notification_history, R.string.blocking, R.string.notification_rules)),
+    Dest(Icons.Outlined.AccountTree, R.string.routines, R.string.routines_sub, "routines", listOf(R.string.routine_if, R.string.routine_then)),
     Dest(Icons.Outlined.AutoMode, R.string.automation, R.string.automation_sub, "auto"),
     Dest(Icons.Outlined.Lock, R.string.permissions, R.string.permissions_sub, "permissions",
         listOf(R.string.accessibility, R.string.notification_access, R.string.dnd_access, R.string.alarms_reminders, R.string.no_battery_limit)),

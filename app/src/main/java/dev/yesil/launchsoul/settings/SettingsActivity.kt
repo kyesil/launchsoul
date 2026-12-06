@@ -39,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -95,7 +96,10 @@ class SettingsActivity : ComponentActivity() {
                         "bt" -> BtScreen(t)
                         "permissions" -> PermissionScreen(t)
                         "log" -> LogScreen()
-                        else -> Text(s)
+                        "routines" -> RoutinesScreen(t, go)
+                        else -> if (s.startsWith("routine:")) key(s) {
+                            RoutineEditor(s.removePrefix("routine:").toLong(), t) { stack.removeAt(stack.lastIndex) }
+                        } else Text(s)
                     }
                 }
             }

@@ -36,6 +36,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.DoNotDisturbOn
+import androidx.compose.material.icons.outlined.HourglassEmpty
+import androidx.compose.material.icons.outlined.AutoMode
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
@@ -114,11 +120,20 @@ private fun actIcon(a: String): ImageVector = when {
     a.startsWith(Prefs.ACT_PERSON + "call:") -> Icons.Outlined.Call
     a.startsWith(Prefs.ACT_PERSON + "wa:") -> Icons.AutoMirrored.Outlined.Chat
     a.startsWith(Prefs.ACT_PERSON) -> Icons.Outlined.Person
+    a.startsWith("routine:") -> Icons.Outlined.AutoMode
+    a.startsWith("wait") -> Icons.Outlined.HourglassEmpty
+    a.startsWith("dnd:") -> Icons.Outlined.DoNotDisturbOn
+    a.startsWith("ringer:vibrate") -> Icons.Outlined.Vibration
+    a.startsWith("ringer:silent") -> Icons.Outlined.VolumeOff
+    a.startsWith("ringer:") -> Icons.Outlined.VolumeUp
+    a.startsWith("volume:") -> Icons.Outlined.VolumeUp
+    a.startsWith("rotate:") -> Icons.Outlined.ScreenRotation
+    a.startsWith("notify") -> Icons.Outlined.Notifications
     else -> Icons.Outlined.Widgets
 }
 
 @Composable
-private fun ActIcon(a: String, size: Dp) {
+fun ActIcon(a: String, size: Dp) {
     if (a.startsWith(Prefs.ACT_APP)) AppIcon(a.removePrefix(Prefs.ACT_APP), size)
     else Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(Color(0x22FFFFFF)), contentAlignment = Alignment.Center) {
         Icon(actIcon(a), null, Modifier.size(size * 0.6f), tint = MaterialTheme.colorScheme.onSurface)
@@ -129,31 +144,54 @@ private fun ActIcon(a: String, size: Dp) {
  * A gesture's action: a row that opens a sheet from the bottom with the actions and the apps, each with its icon,
  * and a search box. With [toastSlot], the sheet also has the switch for the toast that says what was done.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActionPick(title: String, names: Map<String, String>, get: () -> String, toastSlot: String? = null, set: (String) -> Unit) {
     val app = LocalContext.current.app
     val sp = app.prefs.sp
     var v by remember { mutableStateOf(get()) }
     var open by remember { mutableStateOf(false) }
-    var typing by remember { mutableStateOf(false) }
     var say by remember { mutableStateOf(toastSlot != null && sp.getBoolean(toastSlot + "Toast", false)) }
-    val label = names[v] ?: v.takeIf { it.startsWith(Prefs.ACT_APP) }?.let { app.apps[it.removePrefix(Prefs.ACT_APP)]?.label }
-        ?: v.takeIf { it.startsWith(Prefs.ACT_ACTIVITY) }?.let { tx(R.string.an_activity_x, it.removePrefix(Prefs.ACT_ACTIVITY).substringAfterLast('.')) }
-        ?: v.takeIf { it.startsWith(Prefs.ACT_PERSON) }?.let { Actions.personLabel(it) } ?: v
-    val pick = { s: String ->
-        set(s)
-        v = s
-        open = false
+    val label = names[v] ?: Actions.label(app, v)
+    Line(title, label, {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (say) Icon(Icons.Outlined.NotificationsActive, tx(R.string.say_it), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(10.dp))
+            ActIcon(v, 30.dp)
+        }
+    }) { open = true }
+    if (open) ActionSheet(title, names, v, toastSlot = toastSlot, onSay = { say = it }, close = { open = false }) {
+        set(it)
+        v = it
+    }
+}
+
+/**
+ * The sheet itself: the actions, the apps and the contacts, each tab with its own search. Only the gestures (their
+ * names have "none") and the routines ([full]) get the apps and the contacts; the Bluetooth rules have their own few actions.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ActionSheet(
+    title: String, names: Map<String, String>, v: String, full: Boolean = Prefs.ACT_NONE in names, appsOnly: Boolean = false, toastSlot: String? = null,
+    onSay: (Boolean) -> Unit = {}, close: () -> Unit, pick: (String) -> Unit,
+) {
+    val app = LocalContext.current.app
+    val sp = app.prefs.sp
+    var typing by remember { mutableStateOf(false) }
+    var who by remember { mutableStateOf<Person?>(null) }
+    val choose = { s: String ->
         typing = false
+        who = null
+        pick(s)
+        close()
     }
     if (typing) {
         var text by remember { mutableStateOf(v.removePrefix(Prefs.ACT_ACTIVITY).takeIf { v.startsWith(Prefs.ACT_ACTIVITY) } ?: "") }
         val cn = ComponentName.unflattenFromString(text.trim())
         AlertDialog(
-            onDismissRequest = { typing = false },
-            confirmButton = { TextButton({ if (cn != null) pick(Prefs.ACT_ACTIVITY + cn.flattenToShortString()) }, enabled = cn != null) { Text(tx(R.string.ok)) } },
-            dismissButton = { TextButton({ typing = false }) { Text(tx(R.string.cancel_word)) } },
+            onDismissRequest = { typing = false; close() },
+            confirmButton = { TextButton({ if (cn != null) choose(Prefs.ACT_ACTIVITY + cn.flattenToShortString()) }, enabled = cn != null) { Text(tx(R.string.ok)) } },
+            dismissButton = { TextButton({ typing = false; close() }) { Text(tx(R.string.cancel_word)) } },
             title = { Text(tx(R.string.an_activity)) },
             text = {
                 Column {
@@ -162,16 +200,8 @@ fun ActionPick(title: String, names: Map<String, String>, get: () -> String, toa
                 }
             },
         )
+        return
     }
-    Line(title, label, {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (say) Icon(Icons.Outlined.NotificationsActive, tx(R.string.say_it), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(10.dp))
-            ActIcon(v, 30.dp)
-        }
-    }) { open = true }
-    if (!open) return
-    var who by remember { mutableStateOf<Person?>(null) }
     who?.let { p ->
         // A contact: what the gesture does with it.
         AlertDialog(
@@ -184,21 +214,16 @@ fun ActionPick(title: String, names: Map<String, String>, get: () -> String, toa
                     Text(tx(R.string.person_what), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
                     for ((kind, name) in listOf("view" to R.string.person_view, "call" to R.string.person_call, "wa" to R.string.person_wa)) {
                         val a = Prefs.ACT_PERSON + kind + ":" + p.lookup + "|" + p.name
-                        Row1(a, tx(name), v.startsWith(Prefs.ACT_PERSON + kind + ":" + p.lookup + "|")) {
-                            who = null
-                            pick(a)
-                        }
+                        Row1(a, tx(name), v.startsWith(Prefs.ACT_PERSON + kind + ":" + p.lookup + "|")) { choose(a) }
                     }
                 }
             },
         )
     }
-    if (!open) return
-    // Only the gestures have apps and contacts; the Bluetooth rules have their own few actions.
-    val full = Prefs.ACT_NONE in names
-    ModalBottomSheet({ open = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        var tab by remember { mutableIntStateOf(if (!full) 0 else if (v.startsWith(Prefs.ACT_APP)) 1 else if (v.startsWith(Prefs.ACT_PERSON)) 2 else 0) }
-        // Each tab has its own search.
+    // The gestures may run a routine, the routines not another one.
+    val all = if (Prefs.ACT_NONE in names) names + dev.yesil.launchsoul.auto.Routines.actionNames(app) else names
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        var tab by remember { mutableIntStateOf(if (appsOnly) 1 else if (!full) 0 else if (v.startsWith(Prefs.ACT_APP)) 1 else if (v.startsWith(Prefs.ACT_PERSON)) 2 else 0) }
         val qs = remember { mutableStateListOf("", "", "") }
         val q = qs[tab]
         val f = fold(q.trim())
@@ -209,9 +234,9 @@ fun ActionPick(title: String, names: Map<String, String>, get: () -> String, toa
             Text(title, Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), fontSize = 20.sp, color = Color.White)
             if (toastSlot != null) Toggle(tx(R.string.say_it), tx(R.string.say_it_sub), { sp.getBoolean(toastSlot + "Toast", false) }, {
                 sp.edit().putBoolean(toastSlot + "Toast", it).apply()
-                say = it
+                onSay(it)
             })
-            if (full) PrimaryTabRow(tab, containerColor = Color.Transparent) {
+            if (full && !appsOnly) PrimaryTabRow(tab, containerColor = Color.Transparent) {
                 for ((n, t) in listOf(R.string.tab_actions, R.string.apps_word, R.string.tab_people).withIndex()) {
                     Tab(tab == n, { tab = n }, text = { Text(tx(t)) })
                 }
@@ -228,12 +253,11 @@ fun ActionPick(title: String, names: Map<String, String>, get: () -> String, toa
             LazyColumn(Modifier.fillMaxWidth()) {
                 when (tab) {
                     0 -> {
-                        val acts = names.entries.filter { f.isEmpty() || fold(it.value).contains(f) }
+                        val acts = all.entries.filter { f.isEmpty() || fold(it.value).contains(f) }
                         val activity = full && (f.isEmpty() || fold(tx(R.string.an_activity)).contains(f))
-                        items(acts, key = { it.key }) { (k, n) -> Row1(k, n, k == v) { pick(k) } }
+                        items(acts, key = { it.key }) { (k, n) -> Row1(k, n, k == v) { choose(k) } }
                         if (activity) item(key = "activity") {
                             Row1(if (v.startsWith(Prefs.ACT_ACTIVITY)) v else Prefs.ACT_ACTIVITY, tx(R.string.an_activity), v.startsWith(Prefs.ACT_ACTIVITY)) {
-                                open = false
                                 typing = true
                             }
                         }
@@ -241,7 +265,7 @@ fun ActionPick(title: String, names: Map<String, String>, get: () -> String, toa
                     }
                     1 -> {
                         val apps = app.apps.visible().filter { f.isEmpty() || it.folded.contains(f) }
-                        items(apps, key = { "a:" + it.key }) { a -> Row1(Prefs.ACT_APP + a.key, a.label, v == Prefs.ACT_APP + a.key) { pick(Prefs.ACT_APP + a.key) } }
+                        items(apps, key = { "a:" + it.key }) { a -> Row1(Prefs.ACT_APP + a.key, a.label, v == Prefs.ACT_APP + a.key) { choose(Prefs.ACT_APP + a.key) } }
                         if (apps.isEmpty()) item(key = "none") { Nothing() }
                     }
                     else -> if (!canPeople) item(key = "allow") {

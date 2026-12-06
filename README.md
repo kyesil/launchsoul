@@ -38,6 +38,7 @@ The app has no internet permission. The interface follows the phone's language: 
 
 ### Automations
 
+- **Routines:** your own "if this, then that". Conditions: by hand, a time, a time period, a Bluetooth device, a Wi-Fi network, charging, battery level, wired headphones, an app in front, a call; all of them must hold together. Actions: every gesture action (apps, contacts, recording…) plus Do Not Disturb, sound mode, media and ring volume, auto-rotate, play or pause, a notification, and waits between steps. "Undo when it ends" puts the sound, Do Not Disturb and rotation back when the conditions end. Any gesture can run a routine.
 - **Sleep mode at home:** Do Not Disturb at night, only on your home Wi-Fi.
 - Reminders, a sleep timer.
 - **Close the copy bar:** the bar with Edit and Share that the phone shows after copying closes at once.
@@ -51,7 +52,9 @@ All optional; each one only turns on its own feature.
 | Accessibility | Gestures, locking, Find. Looks at which window is in front, at the icon you touch on the home screen and, for Find only, at the icon names there (on Honor also at the Honor Search screen), and, when turned on, at the system's copy bar to close it. Content of other apps is not read. |
 | Notification access | History, rules, pausing media |
 | Contacts, phone, call log | Contact search, direct calls, recent people (call log only when turned on) |
-| Do Not Disturb access | Sleep mode at home |
+| Do Not Disturb access | Sleep mode at home, routines that change Do Not Disturb or the sound mode |
+| Change system settings | Routines that turn auto-rotate on or off |
+| Phone state | Routines with a call as their condition |
 | Location (always) | Only to read the name of the Wi-Fi network; not needed when the network is saved without a name |
 | Usage access | Recently and most used apps |
 | Alarms, notifications | Reminders, sleep timer |

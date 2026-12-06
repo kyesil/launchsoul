@@ -1,5 +1,6 @@
 package dev.yesil.launchsoul.system
 
+import dev.yesil.launchsoul.auto.Routines
 import dev.yesil.launchsoul.R
 import dev.yesil.launchsoul.tx
 
@@ -32,6 +33,7 @@ object Actions {
         ?: action.takeIf { it.startsWith(Prefs.ACT_APP) }?.let { ctx.app.apps[it.removePrefix(Prefs.ACT_APP)]?.label }
         ?: action.takeIf { it.startsWith(Prefs.ACT_ACTIVITY) }?.let { tx(R.string.an_activity_x, it.removePrefix(Prefs.ACT_ACTIVITY).substringAfterLast('.')) }
         ?: action.takeIf { it.startsWith(Prefs.ACT_PERSON) }?.let { personLabel(it) }
+        ?: action.takeIf { it.startsWith(Routines.ACT_ROUTINE) }?.let { Routines.label(ctx.app, it) ?: tx(R.string.routine_gone) }
         ?: action
 
     /** "Name · Call" for a contact action. */
@@ -77,6 +79,7 @@ object Actions {
             action == Prefs.ACT_RECORD_LATER -> Recorder.toggle(ctx, 3, say, audio = false)
             action == Prefs.ACT_AUDIO -> Recorder.toggle(ctx, 0, say, audio = true)
             action == Prefs.ACT_AUDIO_LATER -> Recorder.toggle(ctx, 3, say, audio = true)
+            action.startsWith(Routines.ACT_ROUTINE) -> action.removePrefix(Routines.ACT_ROUTINE).toLongOrNull()?.let { Routines.runNow(ctx.app, it) }
         }
     }
 

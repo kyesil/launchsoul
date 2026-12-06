@@ -91,10 +91,12 @@ class AutoReceiver : BroadcastReceiver() {
                     A_TIMER_MORE -> SleepTimer.extend(app, 15)
                     A_TIMER_STOP -> SleepTimer.cancel(app)
                     A_DND -> HomeDnd.evaluate(app, "saat")
+                    Routines.A_ALARM -> Routines.alarm(app)
                     else -> { // boot, update, clock or time zone change, exact alarm permission
                         Reminders.rescheduleAll(app)
                         SleepTimer.restore(app)
                         HomeDnd.evaluate(app, tx(R.string.why_restart))
+                        app.main.post { Routines.init(app) }
                         Listener.rebind(app)
                         runCatching { dev.yesil.launchsoul.widget.AppsWidget.updateAll(app) }
                     }
@@ -274,12 +276,14 @@ object HomeDnd {
                     wifi = lp
                     app.prefs.dndLostAt = 0
                     app.io.execute { runCatching { evaluate(app, tx(R.string.why_wifi_on)) } }
+                    Routines.signal(app, tx(R.string.why_wifi_on))
                 }
 
                 override fun onLost(n: Network) {
                     wifi = null
                     app.prefs.dndLostAt = System.currentTimeMillis()
                     app.io.execute { runCatching { evaluate(app, tx(R.string.why_wifi_lost)) } }
+                    Routines.signal(app, tx(R.string.why_wifi_lost))
                 }
             })
         }

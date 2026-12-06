@@ -77,6 +77,7 @@ object Bluetooth {
         }
         val dev: BluetoothDevice = (if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
         else @Suppress("DEPRECATION") i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)) ?: return
+        Routines.bluetooth(app, dev.address, connected)
         val r = rules(app).firstOrNull { it.addr.equals(dev.address, ignoreCase = true) && it.on } ?: return
         val key = "${r.addr}/$connected"
         val now = SystemClock.elapsedRealtime()
@@ -96,7 +97,7 @@ object Bluetooth {
     private fun name(app: App, act: String): String = actionNames[act] ?: Prefs.actionNames[act]
         ?: act.takeIf { it.startsWith(Prefs.ACT_APP) }?.let { a -> app.apps[a.removePrefix(Prefs.ACT_APP)]?.label } ?: act
 
-    private fun run(ctx: Context, act: String) {
+    fun run(ctx: Context, act: String) {
         when (act) {
             ACT_PLAY, ACT_PAUSE -> {
                 val am = ctx.getSystemService(AudioManager::class.java)

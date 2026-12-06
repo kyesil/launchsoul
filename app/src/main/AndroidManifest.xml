@@ -28,6 +28,11 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- Routines: a call as a condition, and the screen rotation as a step. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <!-- Optional, for the recent people before typing in the search. -->
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <!-- Optional, for the most used apps in the search. -->

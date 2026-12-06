@@ -1,0 +1,550 @@
+package dev.yesil.launchsoul.auto
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
+import dev.yesil.launchsoul.App
+import dev.yesil.launchsoul.R
+import dev.yesil.launchsoul.data.Prefs
+import dev.yesil.launchsoul.system.Actions
+import dev.yesil.launchsoul.system.DebugLog
+import dev.yesil.launchsoul.system.SoulAccessibility
+import dev.yesil.launchsoul.tx
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/**
+ * One condition of a routine. [type] says which, the other fields what of it:
+ * - manual: only when started by hand, by a gesture or by the Run button
+ * - time: at [n] (minute of the day) on [days]
+ * - period: from [n] to [m] (minutes of the day) on [days]; the end may be on the next day
+ * - bt: the device [a] (address, named [b]) is connected ([n] 1) or not (0)
+ * - wifi: connected ([n] 1) or not (0) to the network named [a] or with the print [b]; both empty means any Wi-Fi
+ * - charging: charging ([n] 1) or not (0)
+ * - battery: the level is at most [n] %
+ * - headset: wired headphones in ([n] 1) or out (0)
+ * - app: the app [a] (named [b]) is in front
+ * - call: the phone rings ([n] 0) or a call is going on (1)
+ * [days] has a bit for each day, Monday first.
+ */
+data class Trigger(val type: String, val a: String = "", val b: String = "", val n: Int = 0, val m: Int = 0, val days: Int = ALL_DAYS) {
+    /** Happens at a moment, rather than holding for a while. */
+    val moment get() = type == T_MANUAL || type == T_TIME
+
+    fun json(): JSONObject = JSONObject().put("type", type).put("a", a).put("b", b).put("n", n).put("m", m).put("days", days)
+
+    companion object {
+        fun of(o: JSONObject) = Trigger(o.getString("type"), o.optString("a"), o.optString("b"), o.optInt("n"), o.optInt("m"), o.optInt("days", ALL_DAYS))
+    }
+}
+
+/**
+ * Steps are the gesture actions (Prefs.ACT_*, apps, contacts…) or these: "wait:<seconds>", "dnd:off|priority|alarms|total",
+ * "ringer:normal|vibrate|silent", "volume:media|ring:<percent>", "rotate:1|0", "notify:<text>", Bluetooth.ACT_PLAY/PAUSE.
+ * With [restore], what the steps changed of Do Not Disturb, the sound and the rotation goes back when the conditions end.
+ */
+data class Routine(
+    val id: Long, val name: String, val on: Boolean = true, val triggers: List<Trigger> = emptyList(),
+    val steps: List<String> = emptyList(), val restore: Boolean = true,
+) {
+    val manual get() = triggers.isEmpty() || triggers.any { it.type == T_MANUAL }
+
+    /** Runs at a moment (a time, or by hand) rather than for as long as its conditions hold. */
+    val moment get() = triggers.isEmpty() || triggers.any { it.moment }
+}
+
+const val ALL_DAYS = 127
+const val T_MANUAL = "manual"
+const val T_TIME = "time"
+const val T_PERIOD = "period"
+const val T_BT = "bt"
+const val T_WIFI = "wifi"
+const val T_CHARGING = "charging"
+const val T_BATTERY = "battery"
+const val T_HEADSET = "headset"
+const val T_APP = "app"
+const val T_CALL = "call"
+
+object Routines {
+    const val ACT_ROUTINE = "routine:"
+    private const val CH = "routine"
+    const val A_ALARM = "dev.yesil.launchsoul.ROUTINE"
+
+    // ---- storage
+
+    fun all(app: App): List<Routine> = runCatching {
+        val a = JSONArray(app.prefs.routines)
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            val t = o.optJSONArray("triggers") ?: JSONArray()
+            val s = o.optJSONArray("steps") ?: JSONArray()
+            Routine(
+                o.getLong("id"), o.optString("name"), o.optBoolean("on", true),
+                (0 until t.length()).map { Trigger.of(t.getJSONObject(it)) }, (0 until s.length()).map { s.getString(it) },
+                o.optBoolean("restore", true),
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    operator fun get(app: App, id: Long) = all(app).firstOrNull { it.id == id }
+
+    fun save(app: App, list: List<Routine>) {
+        val a = JSONArray()
+        for (r in list) a.put(
+            JSONObject().put("id", r.id).put("name", r.name).put("on", r.on).put("restore", r.restore)
+                .put("triggers", JSONArray().apply { r.triggers.forEach { put(it.json()) } })
+                .put("steps", JSONArray().apply { r.steps.forEach { put(it) } }),
+        )
+        app.prefs.routines = a.toString()
+        // A routine turned off or deleted while it ran ends now.
+        val ids = list.filter { it.on }.map { it.id }.toSet()
+        for (id in active(app).filter { it !in ids }) stop(app, id, tx(R.string.why_changed))
+        changed(app)
+    }
+
+    fun put(app: App, r: Routine) {
+        val l = all(app)
+        save(app, if (l.any { it.id == r.id }) l.map { if (it.id == r.id) r else it } else l + r)
+    }
+
+    fun delete(app: App, id: Long) = save(app, all(app).filter { it.id != id })
+
+    private fun active(app: App): Set<Long> = app.prefs.routinesActive.mapNotNull { it.toLongOrNull() }.toSet()
+
+    private fun setActive(app: App, s: Set<Long>) {
+        app.prefs.routinesActive = s.map { it.toString() }.toSet()
+    }
+
+    fun isActive(app: App, id: Long) = id in active(app)
+
+    // ---- what the phone is doing now
+
+    /** The app in front, as the accessibility service saw it last. */
+    @Volatile var front: String? = null
+        private set
+
+    @Volatile private var callState = TelephonyManager.CALL_STATE_IDLE
+
+    private fun holds(app: App, t: Trigger): Boolean = when (t.type) {
+        T_PERIOD -> inPeriod(t)
+        T_BT -> (t.a.uppercase() in app.prefs.routinesBt) == (t.n == 1)
+        T_WIFI -> {
+            val print = HomeDnd.fingerprint()
+            val on = print != null && (t.a.isEmpty() && t.b.isEmpty() || t.b.isNotEmpty() && t.b == print ||
+                t.a.isNotEmpty() && t.a.equals(HomeDnd.ssid(app), ignoreCase = true))
+            on == (t.n == 1)
+        }
+        T_CHARGING -> battery(app).first == (t.n == 1)
+        T_BATTERY -> battery(app).second in 0..t.n
+        T_HEADSET -> headset(app) == (t.n == 1)
+        T_APP -> front == t.a
+        T_CALL -> if (t.n == 0) callState == TelephonyManager.CALL_STATE_RINGING else callState == TelephonyManager.CALL_STATE_OFFHOOK
+        else -> true // the moments are checked when they come
+    }
+
+    private fun dayOk(days: Int, d: LocalDateTime) = days and (1 shl (d.dayOfWeek.value - 1)) != 0
+
+    private fun inPeriod(t: Trigger, now: LocalDateTime = LocalDateTime.now()): Boolean {
+        val m = now.hour * 60 + now.minute
+        return if (t.n <= t.m) m in t.n until t.m && dayOk(t.days, now)
+        // Over midnight: the part after midnight belongs to the day before.
+        else m >= t.n && dayOk(t.days, now) || m < t.m && dayOk(t.days, now.minusDays(1))
+    }
+
+    /** Charging, and the level in %. */
+    private fun battery(app: App): Pair<Boolean, Int> {
+        val i = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false to -1
+        val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        return (i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0) to level * 100 / scale
+    }
+
+    private val WIRED = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)
+
+    private fun headset(app: App) = app.getSystemService(AudioManager::class.java)
+        .getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in WIRED }
+
+    // ---- signals
+
+    private var started = false
+    private var lastBattery = -2
+    private var lastPlugged: Boolean? = null
+    private var phoneWatched = false
+
+    /** Listens to what the conditions need; called at start and after every change of the routines. */
+    fun init(app: App) {
+        if (!started) {
+            started = true
+            val f = IntentFilter().apply {
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+            }
+            app.registerReceiver(object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    if (i.action == Intent.ACTION_BATTERY_CHANGED) {
+                        // Comes often; only a new level or a plug put in or pulled counts. Some phones send
+                        // the power broadcasts late, or not at all after a test unplug.
+                        val l = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                        val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+                        if (l == lastBattery && plugged == lastPlugged) return
+                        val plug = plugged != lastPlugged
+                        lastBattery = l
+                        lastPlugged = plugged
+                        if (!plug && all(app).none { r -> r.on && r.triggers.any { it.type == T_BATTERY } }) return
+                    }
+                    signal(app, tx(R.string.why_power))
+                }
+            }, f)
+            app.getSystemService(AudioManager::class.java).registerAudioDeviceCallback(object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>) {
+                    if (d.any { it.type in WIRED }) signal(app, tx(R.string.why_headset))
+                }
+
+                override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>) {
+                    if (d.any { it.type in WIRED }) signal(app, tx(R.string.why_headset))
+                }
+            }, app.main)
+        }
+        watchPhone(app)
+        schedule(app)
+        signal(app, tx(R.string.why_start))
+    }
+
+    private fun changed(app: App) {
+        init(app)
+        SoulAccessibility.instance?.relisten()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun watchPhone(app: App) {
+        if (phoneWatched || !hasPermission(app, Manifest.permission.READ_PHONE_STATE)) return
+        if (all(app).none { r -> r.triggers.any { it.type == T_CALL } }) return
+        val tm = app.getSystemService(TelephonyManager::class.java) ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 31) {
+                tm.registerTelephonyCallback(app.mainExecutor, object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                    override fun onCallStateChanged(state: Int) {
+                        callState = state
+                        signal(app, tx(R.string.why_call))
+                    }
+                })
+            } else tm.listen(object : PhoneStateListener() {
+                @Deprecated("Deprecated in Java")
+                override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                    callState = state
+                    signal(app, tx(R.string.why_call))
+                }
+            }, PhoneStateListener.LISTEN_CALL_STATE)
+            phoneWatched = true
+        }.onFailure { DebugLog.log("routine", "phone ${it.javaClass.simpleName}") }
+    }
+
+    /** Is any routine waiting for an app to come to the front? Then the accessibility service reports windows. */
+    fun wantsWindows(app: App) = all(app).any { r -> r.on && r.triggers.any { it.type == T_APP } }
+
+    fun window(app: App, pkg: String) {
+        if (pkg == front) return
+        front = pkg
+        DebugLog.log("routine", "front $pkg")
+        if (wantsWindows(app)) signal(app, tx(R.string.why_app))
+    }
+
+    fun bluetooth(app: App, addr: String, connected: Boolean) {
+        val s = app.prefs.routinesBt.toMutableSet()
+        if (connected) s += addr.uppercase() else s -= addr.uppercase()
+        app.prefs.routinesBt = s
+        signal(app, tx(R.string.why_bt))
+    }
+
+    fun signal(app: App, why: String) = app.main.post { runCatching { check(app, why) }.onFailure { DebugLog.log("routine", "check", it) } }
+
+    /** Starts the routines whose conditions have all come true, and ends those whose conditions no longer hold. */
+    private fun check(app: App, why: String) {
+        val now = active(app).toMutableSet()
+        for (r in all(app)) {
+            if (!r.on) continue
+            // A routine whose conditions were taken away while it ran ends too.
+            val ok = !r.moment && r.triggers.isNotEmpty() && r.triggers.all { holds(app, it) }
+            val was = r.id in now
+            DebugLog.log("routine", "check ${r.id} ok=$ok was=$was ($why)")
+            if (ok && !was) {
+                now += r.id
+                setActive(app, now)
+                app.history.log(tx(R.string.log_routine_start, r.name, why))
+                run(app, r, record = r.restore)
+            } else if (!ok && was) {
+                now -= r.id
+                setActive(app, now)
+                end(app, r, why)
+            }
+        }
+    }
+
+    private fun stop(app: App, id: Long, why: String) {
+        setActive(app, active(app) - id)
+        end(app, Routine(id, all(app).firstOrNull { it.id == id }?.name ?: "", restore = true), why)
+    }
+
+    private fun end(app: App, r: Routine, why: String) {
+        app.main.removeCallbacksAndMessages(token(r.id))
+        app.history.log(tx(R.string.log_routine_end, r.name, why))
+        undo(app, r.id)
+    }
+
+    /** By hand, by a gesture or by the Run button: the steps run whatever the conditions say. */
+    fun runNow(app: App, id: Long) {
+        val r = get(app, id) ?: run {
+            Actions.toast(app, tx(R.string.routine_gone))
+            return
+        }
+        app.history.log(tx(R.string.log_routine_run, r.name))
+        run(app, r, record = false)
+    }
+
+    // ---- the clock
+
+    private fun pending(app: App) = PendingIntent.getBroadcast(
+        app, 7, Intent(app, AutoReceiver::class.java).setAction(A_ALARM),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    fun isAlarm(i: Intent) = i.action == A_ALARM
+
+    /** The next minute a time or a period starts or ends. */
+    private fun schedule(app: App) {
+        val am = app.getSystemService(AlarmManager::class.java)
+        val mins = all(app).filter { it.on }.flatMap { r ->
+            r.triggers.flatMap { t ->
+                when (t.type) {
+                    T_TIME -> listOf(t.n)
+                    T_PERIOD -> listOf(t.n, t.m)
+                    else -> emptyList()
+                }
+            }
+        }.distinct()
+        if (mins.isEmpty()) return am.cancel(pending(app))
+        val now = LocalDateTime.now()
+        val next = mins.map { m ->
+            var t = now.toLocalDate().atTime(m / 60, m % 60)
+            if (!t.isAfter(now)) t = t.plusDays(1)
+            t
+        }.min()
+        val at = next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() + 500
+        if (canExact(app)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(app))
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(app))
+    }
+
+    /** From the alarm: the routines set for this minute run, the periods start or end. */
+    fun alarm(app: App) {
+        val now = LocalDateTime.now()
+        val m = now.hour * 60 + now.minute
+        val stamp = now.toLocalDate().toString() + "/" + m
+        for (r in all(app)) {
+            if (!r.on) continue
+            val t = r.triggers.firstOrNull { it.type == T_TIME && it.n == m && dayOk(it.days, now) } ?: continue
+            val key = "${r.id}@$stamp"
+            if (app.prefs.routinesFired == key) continue
+            app.prefs.routinesFired = key
+            // The other conditions must hold at this moment.
+            if (r.triggers.filter { it !== t && !it.moment }.all { holds(app, it) }) {
+                app.history.log(tx(R.string.log_routine_start, r.name, tx(R.string.why_time)))
+                app.main.post { run(app, r, record = false) }
+            }
+        }
+        signal(app, tx(R.string.why_time))
+        schedule(app)
+    }
+
+    // ---- the steps
+
+    // The handler forgets its posts by the identity of the token, so each routine keeps one.
+    private val tokens = HashMap<Long, Any>()
+
+    private fun token(id: Long) = synchronized(tokens) { tokens.getOrPut(id) { Any() } }
+
+    /** Runs the steps one after the other; a wait holds the rest back. [record]: keep what is changed, to undo it later. */
+    private fun run(app: App, r: Routine, record: Boolean) {
+        val tok = token(r.id)
+        app.main.removeCallbacksAndMessages(tok)
+        var at = SystemClock.uptimeMillis()
+        for (s in r.steps) {
+            if (s.startsWith("wait:")) {
+                at += (s.removePrefix("wait:").toLongOrNull() ?: 0) * 1000
+                continue
+            }
+            app.main.postAtTime({ runCatching { step(app, r, s, record) }.onFailure { DebugLog.log("routine", "step", it) } }, tok, at)
+            // A little room between steps, so an app that opens is not covered by the next one at once.
+            at += 300
+        }
+    }
+
+    private fun step(app: App, r: Routine, s: String, record: Boolean) {
+        val ctx: Context = SoulAccessibility.instance ?: app
+        val am = app.getSystemService(AudioManager::class.java)
+        val nm = app.getSystemService(NotificationManager::class.java)
+        DebugLog.log("routine", "step ${s.substringBefore(':')}")
+        when {
+            s.startsWith("dnd:") -> {
+                if (!nm.isNotificationPolicyAccessGranted) return log(app, r, R.string.routine_needs_dnd)
+                if (record) keep(app, r.id, "dnd", nm.currentInterruptionFilter.toString())
+                nm.setInterruptionFilter(
+                    when (s.removePrefix("dnd:")) {
+                        "priority" -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                        "alarms" -> NotificationManager.INTERRUPTION_FILTER_ALARMS
+                        "total" -> NotificationManager.INTERRUPTION_FILTER_NONE
+                        else -> NotificationManager.INTERRUPTION_FILTER_ALL
+                    },
+                )
+            }
+            s.startsWith("ringer:") -> {
+                if (record) keep(app, r.id, "ringer", am.ringerMode.toString())
+                val mode = when (s.removePrefix("ringer:")) {
+                    "silent" -> AudioManager.RINGER_MODE_SILENT
+                    "vibrate" -> AudioManager.RINGER_MODE_VIBRATE
+                    else -> AudioManager.RINGER_MODE_NORMAL
+                }
+                runCatching { am.ringerMode = mode }.onFailure { log(app, r, R.string.routine_needs_dnd) }
+            }
+            s.startsWith("volume:") -> {
+                val (which, pct) = s.removePrefix("volume:").split(':').let { it[0] to (it.getOrNull(1)?.toIntOrNull() ?: 50) }
+                val stream = if (which == "ring") AudioManager.STREAM_RING else AudioManager.STREAM_MUSIC
+                if (record) keep(app, r.id, "volume:$stream", am.getStreamVolume(stream).toString())
+                runCatching { am.setStreamVolume(stream, (am.getStreamMaxVolume(stream) * pct + 50) / 100, 0) }
+                    .onFailure { log(app, r, R.string.routine_needs_dnd) }
+            }
+            s.startsWith("rotate:") -> {
+                if (!Settings.System.canWrite(app)) return log(app, r, R.string.routine_needs_write)
+                if (record) keep(app, r.id, "rotate", Settings.System.getInt(app.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0).toString())
+                Settings.System.putInt(app.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (s == "rotate:1") 1 else 0)
+            }
+            s.startsWith("notify:") -> {
+                nm.createNotificationChannel(NotificationChannel(CH, tx(R.string.routines), NotificationManager.IMPORTANCE_DEFAULT))
+                nm.notify(
+                    ("routine" + r.id).hashCode(),
+                    Notification.Builder(app, CH).setSmallIcon(R.drawable.ic_bell).setContentTitle(r.name)
+                        .setContentText(s.removePrefix("notify:")).setAutoCancel(true).build(),
+                )
+            }
+            s.startsWith(ACT_ROUTINE) -> {} // no routine starts another
+            s == Bluetooth.ACT_PLAY || s == Bluetooth.ACT_PAUSE -> Bluetooth.run(ctx, s)
+            else -> Actions.run(ctx, s)
+        }
+    }
+
+    private fun log(app: App, r: Routine, msg: Int) = app.history.log(r.name + ": " + tx(msg))
+
+    /** The value before the routine changed it; only the first one counts. */
+    private fun keep(app: App, id: Long, key: String, value: String) {
+        val o = runCatching { JSONObject(app.prefs.sp.getString("routineUndo$id", "{}")!!) }.getOrDefault(JSONObject())
+        if (!o.has(key)) o.put(key, value)
+        app.prefs.sp.edit().putString("routineUndo$id", o.toString()).apply()
+    }
+
+    private fun undo(app: App, id: Long) {
+        val raw = app.prefs.sp.getString("routineUndo$id", null) ?: return
+        app.prefs.sp.edit().remove("routineUndo$id").apply()
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        val am = app.getSystemService(AudioManager::class.java)
+        val nm = app.getSystemService(NotificationManager::class.java)
+        for (k in o.keys()) runCatching {
+            val v = o.getString(k).toInt()
+            when {
+                k == "dnd" -> if (nm.isNotificationPolicyAccessGranted) nm.setInterruptionFilter(v)
+                k == "ringer" -> am.ringerMode = v
+                k.startsWith("volume:") -> am.setStreamVolume(k.removePrefix("volume:").toInt(), v, 0)
+                k == "rotate" -> if (Settings.System.canWrite(app)) Settings.System.putInt(app.contentResolver, Settings.System.ACCELEROMETER_ROTATION, v)
+            }
+        }.onFailure { DebugLog.log("routine", "undo $k", it) }
+    }
+
+    // ---- words
+
+    /** What a routine-only step is called; the gesture actions are named by [Actions.label]. */
+    fun extraNames(): LinkedHashMap<String, String> = linkedMapOf(
+        "wait" to tx(R.string.st_wait),
+        "dnd:priority" to tx(R.string.st_dnd_priority),
+        "dnd:alarms" to tx(R.string.st_dnd_alarms),
+        "dnd:total" to tx(R.string.st_dnd_total),
+        "dnd:off" to tx(R.string.st_dnd_off),
+        "ringer:normal" to tx(R.string.st_ringer_normal),
+        "ringer:vibrate" to tx(R.string.st_ringer_vibrate),
+        "ringer:silent" to tx(R.string.st_ringer_silent),
+        "volume:media" to tx(R.string.st_volume_media),
+        "volume:ring" to tx(R.string.st_volume_ring),
+        Bluetooth.ACT_PLAY to tx(R.string.bt_play),
+        Bluetooth.ACT_PAUSE to tx(R.string.bt_pause),
+        "rotate:1" to tx(R.string.st_rotate_on),
+        "rotate:0" to tx(R.string.st_rotate_off),
+        "notify" to tx(R.string.st_notify),
+    )
+
+    fun stepLabel(ctx: Context, s: String): String = when {
+        s.startsWith("wait:") -> (s.removePrefix("wait:").toIntOrNull() ?: 0).let {
+            if (it % 60 == 0 && it > 0) tx(R.string.st_wait_min, it / 60) else tx(R.string.st_wait_sec, it)
+        }
+        s.startsWith("volume:media:") -> tx(R.string.st_volume_media_x, s.substringAfterLast(':'))
+        s.startsWith("volume:ring:") -> tx(R.string.st_volume_ring_x, s.substringAfterLast(':'))
+        s.startsWith("notify:") -> tx(R.string.st_notify_x, s.removePrefix("notify:"))
+        else -> extraNames()[s] ?: Actions.label(ctx, s)
+    }
+
+    fun dayLetters() = tx(R.string.day_letters).split(',')
+
+    fun days(d: Int): String = when (d) {
+        ALL_DAYS -> tx(R.string.every_day)
+        31 -> tx(R.string.weekdays)
+        96 -> tx(R.string.weekend)
+        else -> (0..6).filter { d and (1 shl it) != 0 }.joinToString(" ") { dayLetters()[it] }
+    }
+
+    fun hhmm(m: Int) = "%02d:%02d".format(m / 60, m % 60)
+
+    fun triggerLabel(t: Trigger): String = when (t.type) {
+        T_MANUAL -> tx(R.string.tr_manual)
+        T_TIME -> tx(R.string.tr_time_x, hhmm(t.n), days(t.days))
+        T_PERIOD -> tx(R.string.tr_period_x, hhmm(t.n), hhmm(t.m), days(t.days))
+        T_BT -> tx(if (t.n == 1) R.string.tr_bt_on_x else R.string.tr_bt_off_x, t.b.ifEmpty { t.a })
+        T_WIFI -> {
+            val name = t.a.ifEmpty { if (t.b.isNotEmpty()) tx(R.string.tr_wifi_this) else tx(R.string.tr_wifi_any) }
+            tx(if (t.n == 1) R.string.tr_wifi_on_x else R.string.tr_wifi_off_x, name)
+        }
+        T_CHARGING -> tx(if (t.n == 1) R.string.tr_charging else R.string.tr_not_charging)
+        T_BATTERY -> tx(R.string.tr_battery_x, t.n)
+        T_HEADSET -> tx(if (t.n == 1) R.string.tr_headset_in else R.string.tr_headset_out)
+        T_APP -> tx(R.string.tr_app_x, t.b.ifEmpty { t.a })
+        T_CALL -> tx(if (t.n == 0) R.string.tr_ringing else R.string.tr_in_call)
+        else -> t.type
+    }
+
+    fun summary(ctx: Context, r: Routine): String {
+        val ifs = if (r.triggers.isEmpty()) tx(R.string.tr_manual) else r.triggers.joinToString(" + ") { triggerLabel(it) }
+        val then = r.steps.filter { !it.startsWith("wait:") }.joinToString(", ") { stepLabel(ctx, it) }.ifEmpty { "—" }
+        return "$ifs → $then"
+    }
+
+    /** The action that runs a routine from a gesture. */
+    fun actionNames(app: App): Map<String, String> = all(app).associate { ACT_ROUTINE + it.id to tx(R.string.act_routine_x, it.name) }
+
+    fun label(app: App, action: String): String? = action.removePrefix(ACT_ROUTINE).toLongOrNull()
+        ?.let { get(app, it) }?.let { tx(R.string.act_routine_x, it.name) }
+}

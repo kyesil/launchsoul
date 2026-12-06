@@ -102,6 +102,12 @@ class Prefs(ctx: Context) {
     /** Paired Bluetooth devices and what happens when they connect or disconnect, as JSON. */
     var btRules by str("[]")
 
+    /** The routines as JSON, those running now, the Bluetooth devices connected, the time a routine last ran at. */
+    var routines by str("[]")
+    var routinesActive by set()
+    var routinesBt by set()
+    var routinesFired by str("")
+
     // Swipe strips on the phone's own home screen, dp
     var zoneOn by bool(false)
     var zoneSide by int(40)
