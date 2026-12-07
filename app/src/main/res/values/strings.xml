@@ -627,8 +627,7 @@
     <string name="note_eg_title">Example title</string>
     <string name="note_eg_text">Example text of the notification</string>
     <string name="keep_alive">Keep alive in the background</string>
-    <string name="keep_alive_sub">A quiet, permanent notification keeps the app running, so phones that close apps on their own (Honor, Huawei) do not stop the automations, long waits and gestures. Uses a little battery.</string>
+    <string name="keep_alive_sub">The app keeps running (listed under "Apps in use", no notification), so phones that close apps on their own (Honor, Huawei) do not stop the automations, long waits and gestures. Uses a little battery.</string>
     <string name="ch_keep_alive">Keep alive</string>
     <string name="keep_alive_running">Launch Soul is running in the background</string>
-    <string name="keep_alive_tap">Tap to hide this notification</string>
 </resources>
