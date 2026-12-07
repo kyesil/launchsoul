@@ -54,6 +54,7 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
         app.prefs.a11yWanted = true
         instance = this
         DebugLog.log("a11y", "connected")
+        KeepAlive.apply(this)
         androidx.core.content.ContextCompat.registerReceiver(this, screen, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)

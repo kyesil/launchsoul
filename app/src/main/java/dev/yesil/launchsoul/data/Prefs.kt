@@ -179,6 +179,7 @@ class Prefs(ctx: Context) {
 
     /** The accessibility service was on last time: then it is turned on again after the process was ended. */
     var a11yWanted by bool(false)
+    var keepAlive by bool(false)
     var timerEnd by long(0)
     var lastHeartbeat by long(0)
 

@@ -51,6 +51,7 @@ class App : Application() {
         HomeDnd.init(this)
         dev.yesil.launchsoul.auto.Routines.init(this)
         dev.yesil.launchsoul.system.Heal.later(this)
+        dev.yesil.launchsoul.system.KeepAlive.apply(this)
         io.execute { runCatching { Reminders.rescheduleAll(this) } }
     }
 

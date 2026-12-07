@@ -99,6 +99,7 @@ class AutoReceiver : BroadcastReceiver() {
                         HomeDnd.evaluate(app, tx(R.string.why_restart))
                         app.main.post { Routines.init(app) }
                         Listener.rebind(app)
+                        dev.yesil.launchsoul.system.KeepAlive.apply(app)
                         runCatching { dev.yesil.launchsoul.widget.AppsWidget.updateAll(app) }
                     }
                 }

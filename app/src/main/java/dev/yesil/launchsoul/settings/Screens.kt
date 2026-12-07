@@ -201,6 +201,10 @@ fun PermissionScreen(tick: Int) {
             row("contacts", tx(R.string.contacts), tx(R.string.perm_contacts_why)) { ask.launch(Manifest.permission.READ_CONTACTS) }
         }
         Card(tx(R.string.background)) {
+            Toggle(tx(R.string.keep_alive), tx(R.string.keep_alive_sub), { ctx.app.prefs.keepAlive }) {
+                ctx.app.prefs.keepAlive = it
+                dev.yesil.launchsoul.system.KeepAlive.apply(ctx)
+            }
             row("battery", tx(R.string.no_battery_limit), tx(R.string.perm_battery_why)) {
                 Actions.start(ctx, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }

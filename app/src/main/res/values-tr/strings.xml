@@ -625,4 +625,9 @@
     <string name="note_eg_app">Örnek uygulama</string>
     <string name="note_eg_title">Örnek başlık</string>
     <string name="note_eg_text">Bildirimin örnek metni</string>
+    <string name="keep_alive">Arka planda canlı tut</string>
+    <string name="keep_alive_sub">Sessiz, kalıcı bir bildirim uygulamayı açık tutar; uygulamaları kendiliğinden kapatan telefonlar (Honor, Huawei) otomasyonları, uzun beklemeleri ve hareketleri durduramaz. Biraz pil harcar.</string>
+    <string name="ch_keep_alive">Canlı tutma</string>
+    <string name="keep_alive_running">Launch Soul arka planda çalışıyor</string>
+    <string name="keep_alive_tap">Bu bildirimi gizlemek için dokun</string>
 </resources>
