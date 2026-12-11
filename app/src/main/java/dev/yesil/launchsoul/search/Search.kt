@@ -533,6 +533,22 @@ fun SearchScreen(active: Boolean, close: () -> Unit) {
             keyboard?.show()
         } else fm.clearFocus()
     }
+    // A finger that drags the list wants to see it: the keyboard goes. A scroll by code does not count.
+    LaunchedEffect(list) {
+        list.interactionSource.interactions.collect {
+            if (it is androidx.compose.foundation.interaction.DragInteraction.Start) {
+                keyboard?.hide()
+                fm.clearFocus()
+            }
+        }
+    }
+    // One back closes the search even with the keyboard open: asked before the keyboard, which would only hide itself.
+    val activity = ctx as? ComponentActivity
+    if (android.os.Build.VERSION.SDK_INT >= 33 && activity != null) androidx.compose.runtime.DisposableEffect(active) {
+        val cb = android.window.OnBackInvokedCallback { close() }
+        if (active) activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+        onDispose { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) }
+    }
     val res by produceState(Results(), q) { value = withContext(Dispatchers.Default) { find(ctx, q) } }
     val prefs = ctx.app.prefs
     var recent by remember { mutableStateOf(prefs.searchRecent.lines().filter { it.isNotBlank() }) }
