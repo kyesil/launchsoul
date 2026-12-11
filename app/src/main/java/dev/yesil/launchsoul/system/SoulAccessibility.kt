@@ -104,10 +104,15 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
     private fun passTap(x: Float, y: Float) {
         clear()
         zones.clear()
+        // Some phones lose the gesture's answer: the handles come back in any case.
+        var once = false
         val back = Runnable {
+            if (once) return@Runnable
+            once = true
             rebuild()
             check()
         }
+        app.main.postDelayed(back, 1000)
         val path = android.graphics.Path().apply {
             moveTo(x, y)
             lineTo(x, y + 0.5f)
@@ -244,9 +249,12 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
     }
 
     /** Is the phone's own home screen in front, with no panel, keyboard, lock or recent apps screen over it? */
-    private fun editing(root: android.view.accessibility.AccessibilityNodeInfo?): Boolean {
+    private fun editing(root: android.view.accessibility.AccessibilityNodeInfo?): Boolean = shows(root, EDITABLE)
+
+    /** Does the launcher's window hold one of these views, visible? */
+    private fun shows(root: android.view.accessibility.AccessibilityNodeInfo?, ids: Map<String, List<String>>): Boolean {
         val pkg = root?.packageName?.toString() ?: return false
-        return EDITABLE[pkg].orEmpty().any { id -> root.findAccessibilityNodeInfosByViewId("$pkg:id/$id").any { it.isVisibleToUser } }
+        return ids[pkg].orEmpty().any { id -> root.findAccessibilityNodeInfosByViewId("$pkg:id/$id").any { it.isVisibleToUser } }
     }
 
     private fun onHome(): Boolean {
@@ -270,6 +278,9 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
                         "other app"
                     }
                     covered || looksLikeRecents("", f.title?.toString() ?: "") -> "covered"
+                    // Honor's events about its recent apps come in a jumble when they are opened from an app; their
+                    // buttons in the window say for sure. Otherwise the strips would lie over the list.
+                    shows(f.root, RECENTS) -> "recents"
                     editing(f.root) -> "edit"
                     else -> "home"
                 }
@@ -545,6 +556,9 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
 
         /** What is only seen in the edit mode of a launcher. */
         private val EDITABLE = mapOf("com.hihonor.android.launcher" to listOf("hat_manage_text", "cellbutton_container"))
+
+        /** What is only seen while a launcher shows its recent apps. */
+        private val RECENTS = mapOf("com.hihonor.android.launcher" to listOf("clear_all_recents_image_button", "recents_bottom_area"))
 
         @Volatile var instance: SoulAccessibility? = null
             private set
