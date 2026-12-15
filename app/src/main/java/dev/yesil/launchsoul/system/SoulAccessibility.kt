@@ -41,6 +41,8 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
             if (i.action == Intent.ACTION_USER_PRESENT) listen()
             rebuild()
             check()
+            // Unlocked with a finger the lock screen is still leaving when this comes: the handles are tried again after it.
+            if (i.action == Intent.ACTION_USER_PRESENT) for (t in longArrayOf(400, 1000, 2500)) app.main.postDelayed(afterLock, t)
         }
     }
 
@@ -130,12 +132,15 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
             if (!ok) back.run()
         }, 40)
     }
+    /** The handles were left out because the phone was locked; they go up at the first look once it is not. */
+    private var lockedOut = false
+    private val afterLock = Runnable { if (lockedOut) rebuild() }
     private var last = ""
     private val zones by lazy { HomeZones(this) }
     private val evaluate = Runnable {
         // The edge handles must lie above the strips, so they are put up again after them.
         val top = keyboardTop()
-        if (zones.show(onHome()) || top != imeTop) {
+        if (zones.show(onHome()) || top != imeTop || lockedOut) {
             imeTop = top
             rebuild()
         }
@@ -339,6 +344,7 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
     override fun onDestroy() {
         instance = null
         app.main.removeCallbacks(evaluate)
+        app.main.removeCallbacks(afterLock)
         app.main.removeCallbacks(settled)
         app.main.removeCallbacks(lookForEdit)
         zones.clear()
@@ -358,10 +364,15 @@ class SoulAccessibility : AccessibilityService(), SharedPreferences.OnSharedPref
 
     private fun rebuild() {
         clear()
+        lockedOut = false
         if (instance == null) return
         val p = app.prefs
         if (!p.edgeEnabled) return
-        if (getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        lockedOut = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        if (lockedOut) {
+            DebugLog.log("edge", "locked: no handles")
+            return
+        }
         // In landscape only the lower part, and only when it is allowed there.
         val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         if (land && !(p.edgeBotOn && p.edgeBotLandscape)) return

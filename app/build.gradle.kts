@@ -18,8 +18,8 @@ android {
         applicationId = "dev.yesil.launchsoul"
         minSdk = 29
         targetSdk = 37
-        versionCode = 40
-        versionName = "0.6.8"
+        versionCode = 41
+        versionName = "0.6.9"
     }
 
     signingConfigs {
