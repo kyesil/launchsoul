@@ -160,7 +160,7 @@ fun AutomationScreen(go: (String) -> Unit) = Page(tx(R.string.automation)) {
 private const val SOURCE = "https://github.com/kyesil/launchsoul"
 
 /** The support page, the same as Better Call Soul's. */
-private const val DONATE = "https://kreosus.com/yesil/"
+private const val DONATE = "https://yesil.dev/donate?from=launchsoul"
 
 @Composable
 private fun Link(label: String, text: String, url: String) {

@@ -5,21 +5,26 @@
     android:layout_height="wrap_content"
     android:gravity="center_horizontal"
     android:orientation="vertical"
-    android:padding="2dp">
+    android:paddingHorizontal="3dp"
+    android:paddingVertical="2dp">
 
+    <!-- As wide as its column, so the icons lie close together whatever the widget's width is. -->
     <ImageView
         android:id="@+id/widget_icon"
-        android:layout_width="38dp"
-        android:layout_height="38dp" />
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:adjustViewBounds="true"
+        android:scaleType="fitCenter" />
 
     <TextView
         android:id="@+id/widget_label"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="1dp"
+        android:includeFontPadding="false"
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
         android:textColor="#FFFFFFFF"
-        android:textSize="10sp" />
+        android:textSize="11sp" />
 </LinearLayout>

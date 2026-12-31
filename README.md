@@ -100,7 +100,7 @@ The APK is in `app/build/outputs/apk/release/`. Without a `keystore.properties` 
 
 ## Support
 
-The app is free and has no ads. If you like it, you can [support its development](https://kreosus.com/yesil/). The same link is under Settings → About.
+The app is free and has no ads. If you like it, you can [support its development](https://yesil.dev/donate?from=launchsoul). The same link is under Settings → About.
 
 ## License
 
